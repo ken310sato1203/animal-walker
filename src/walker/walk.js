@@ -149,7 +149,8 @@ function moveLeg(k, t, g, d, size, body) {
       z = rotate(v[0] * scale, v[1], angle);
     return [to[0] + z[0], to[1] + z[1]];
   };
-  return (x, y) => {
+  const inner = Math.sign(J[isFront(k) ? HIND_NEAR : FRONT_NEAR].h.x - j.h.x); // 足の内側（おなかのほう）の向き
+  const bend = (x, y) => {
     const start = body.move(x, y);
     // 体、太もも、すね、足先の動きを、つけ根から順になめらかにつなぐ
     let p = mix(
@@ -161,6 +162,17 @@ function moveLeg(k, t, g, d, size, body) {
     const f = rotate(x - j.f.x, y - j.f.y, toe);
     p = mix(p, [foot[0] + f[0], foot[1] + f[1]], smooth(-ankle, 0, (x - j.f.x) * ux + (y - j.f.y) * uy));
     if (chub) p = mix(p, slideThickLeg(j, foot, body.dy, start, x, y), chub);
+    return p;
+  };
+  return (x, y) => {
+    const p = bend(x, y);
+    // 足の内側で、おなかの線につながる高さが体より上へ動いていれば、その分だけ下げる。つけ根と足首に近いほど弱める
+    // （線の端が、おなかの線の上に突き出ないように。外側の輪郭は動かさない）
+    if (j.cy)
+      p[1] +=
+        Math.max(0, body.move(x, j.cy)[1] - bend(x, j.cy)[1]) *
+        (y < j.cy ? smooth(j.h.y, j.cy, y) : 1 - smooth(j.cy, j.f.y, y)) *
+        smooth(-(j.w || 0) / 2, (j.w || 0) / 2, (x - legAxisX(j, y)) * inner);
     return [p[0] + ox, p[1] + oy];
   };
 }
