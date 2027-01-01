@@ -13,6 +13,7 @@ const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { chromium } = require('playwright');
+const { isFresh } = require('../build');
 
 const ROOT = path.resolve(__dirname, '../..');
 const PAGE = 'dobutsu-walk-maker.html';
@@ -168,6 +169,7 @@ function report(before, after) {
 
 async function main() {
   const { base, images } = parseArgs(process.argv.slice(2));
+  if (!isFresh()) throw new Error(`${PAGE} が src とちがいます。先に node tools/build.js を実行してください`);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-svg-'));
   const old = path.join(dir, 'before.html');
   let browser;

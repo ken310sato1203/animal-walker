@@ -21,11 +21,43 @@
 
 Claude上のページと `dobutsu-walk-maker.html` は、いつも同じ内容にします。
 
+## コードの直し方
+
+`dobutsu-walk-maker.html` は、`src` の中のファイルから自動で作ります。直接は直さず、`src` を直してから次を実行します。必要なものはNode.jsだけです。
+
+```
+node tools/build.js
+```
+
+| 場所 | 役割 |
+|---|---|
+| `src/page.html` | 画面の部品 |
+| `src/style.css` | 画面の見た目 |
+| `src/walker/` | 絵を歩かせる本体。`walker.js` が、ほかのファイルをまとめる |
+| 　`rules.js` | パーツの番号と、自動判定の基準の数字 |
+| 　`pixels.js` | つながった画素をたどるなど、共通の道具 |
+| 　`picture.js` | 絵の読み込み、背景消し、線を見つける |
+| 　`joints.js` | 関節の自動判定 |
+| 　`segment.js` | パーツ分け |
+| 　`colors.js` | 色の数を減らす |
+| 　`shapes.js` | パーツの形を作る |
+| 　`walk.js` | 歩行と、全コマのSVG |
+| `src/ui/` | 画面の動き。`ui.js` が、ほかのファイルをまとめる |
+| 　`editor.js` | 関節やぬり分けを直す画面 |
+| 　`controls.js` | 設定の欄とボタン |
+| 　`upload.js` | 絵のアップロード |
+| 　`samples.js` | 見本の動物。足すときは、一覧に1件加える |
+| 　`save.js` | Scratch用の保存 |
+| 　`start.js` | 起動 |
+
+`walker` と `ui` の中のファイルは、それぞれ1つにつながって動くので、変数や関数をファイルをまたいで使えます。
+
 ## コードを整理したときの確認
 
 見た目や動きを変えずにコードを整理したときは、書き出すSVGが `main` と同じかを比べます。Node.jsとPlaywright(Chromium)が必要です。
 
 ```
+node tools/build.js
 node tools/compare-svg/compare-svg.js
 ```
 
