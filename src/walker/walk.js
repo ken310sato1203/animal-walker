@@ -39,6 +39,7 @@ const rotate = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) 
 const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
 const mix = (p, q, w) => [p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w];
 const TURN = Math.PI * 2;
+const ANKLE_BEND = 0.45; // 上げた足の足首が曲がる角度の上限（ラジアン）
 const legLength = j => distance(j.h, j.k) + distance(j.k, j.f);
 // 太い足で、ここから下の形を保つ高さ
 const firmY = j => (j.cy ? j.cy + (j.f.y - j.cy) * 0.5 : j.k.y);
@@ -136,7 +137,12 @@ function moveLeg(k, t, g, d, size, body) {
     blend = 0.35 * Math.min(l1, l2), // ひざと足首で、動きをなめらかにつなぐ幅
     ux = (j.f.x - j.h.x) / distance(j.h, j.f),
     uy = (j.f.y - j.h.y) / distance(j.h, j.f),
-    toe = d * 0.35 * step.s;
+    shinTurn = Math.atan2(Math.sin(shin - shin0), Math.cos(shin - shin0)),
+    // 足先の向き。上げている間は、すねとの角度が開きすぎないように、すねに付いていかせる
+    swing = d * 0.35 * step.s,
+    toe = swing + (shinTurn + clamp(swing - shinTurn, -ANKLE_BEND, ANKLE_BEND) - swing) * step.s,
+    // すねから足先へつなぐ幅。太い足が大きく曲がるほど広げて、曲がった内側で輪郭の線がつぶれないようにする
+    ankle = Math.max(blend, Math.min(l2 * 0.9, (j.w || 0) * Math.abs(toe - shinTurn) * 1.8));
   // 絵の点 o を中心に向き from だった骨を、点 to を中心に向き angle へ動かす
   const bone = (x, y, o, from, angle, to) => {
     const v = rotate(x - o.x, y - o.y, -from),
@@ -153,7 +159,7 @@ function moveLeg(k, t, g, d, size, body) {
     );
     p = mix(p, bone(x, y, j.k, shin0, shin, knee), smooth(-blend, blend, (x - j.k.x) * ux + (y - j.k.y) * uy));
     const f = rotate(x - j.f.x, y - j.f.y, toe);
-    p = mix(p, [foot[0] + f[0], foot[1] + f[1]], smooth(-blend, 0, (x - j.f.x) * ux + (y - j.f.y) * uy));
+    p = mix(p, [foot[0] + f[0], foot[1] + f[1]], smooth(-ankle, 0, (x - j.f.x) * ux + (y - j.f.y) * uy));
     if (chub) p = mix(p, slideThickLeg(j, foot, body.dy, start, x, y), chub);
     return [p[0] + ox, p[1] + oy];
   };
