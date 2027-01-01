@@ -1792,6 +1792,28 @@ function makeWalker({ cfg, mk }) {
     const before = m.slice();
     for (let i = W; i < W * H - W; i++) if (!before[i] && ok(i) && touches(before, i)) m[i] = 1;
   }
+  // 足 k の外側の輪郭に合わせて、断面を片側 (s=-1 は左、1 は右) へずらす幅 (shift) を高さ y の関数で、輪郭の線の太さ (line) を数で返す。
+  // edge は、断面の端の位置を高さから求める関数。上ほど外へ広がる足でも、見えている線の端と、隠れた部分がつながるようにする
+  function outlineShift(k, ext, s, edge) {
+    const at = new Map(),
+      lines = [];
+    let top = ext.yr;
+    for (const { left, right, y } of rowSpans(k, 0)) {
+      const x = s < 0 ? left : right;
+      if (y > ext.yr || x < 3 || x > W - 4 || mask[y * W + x + s * 2] || !ink[y * W + x]) continue;
+      at.set(y, x);
+      top = Math.min(top, y);
+      let n = 0;
+      while (outline[y * W + x - s * n]) n++;
+      if (n <= EDGE.maxLine) lines.push(n);
+    }
+    if (!at.size) return { shift: () => 0, line: 0 };
+    // つけ根の角の丸みに引っぱられないように、見えている上の端の近くをならして使う
+    const nearTop = [];
+    for (let y = top; y <= top + EDGE.slopeSpan; y++) if (at.has(y)) nearTop.push(at.get(y));
+    const above = median(nearTop) - edge(top);
+    return { shift: y => (y < top ? above : (at.get(y) ?? edge(y)) - edge(y)), line: median(lines) || 0 };
+  }
   // 胴体の裏に隠れた太もも：足の断面を、そのままつけ根まで延ばす
   function extendThigh({ k, m, q }, ext) {
     const xr = ext.ax(ext.yr),
@@ -1816,15 +1838,27 @@ function makeWalker({ cfg, mk }) {
     const first = row.findIndex(v => v >= 0),
       last = row.length - 1 - [...row].reverse().findIndex(v => v >= 0);
     if (first >= 0) for (let i = first + 1; i < last; i++) if (row[i] < 0) row[i] = row[i - 1];
-    for (let y = Math.max(1, ext.y0); y < ext.yr; y++)
-      for (let o = 0; o < row.length; o++) {
-        const x = ext.ax(y) + o - ext.lo,
-          i = y * W + x;
-        if (x > 0 && x < W - 1 && !m[i] && row[o] >= 0) {
+    if (first < 0) return;
+    const at = (y, o) => ext.ax(y) + o - ext.lo,
+      left = outlineShift(k, ext, -1, y => at(y, first)),
+      right = outlineShift(k, ext, 1, y => at(y, last)),
+      middle = (first + last) >> 1;
+    for (let y = Math.max(1, ext.y0); y < ext.yr; y++) {
+      const l = left.shift(y),
+        r = right.shift(y),
+        x0 = at(y, first) + l,
+        x1 = at(y, last) + r;
+      for (let x = x0; x <= x1; x++) {
+        const o = x - at(y, 0),
+          i = y * W + x,
+          // 左右の線は太さを変えずにずらし、間は地の色で埋める
+          from = o < middle ? Math.min(o - l, middle) : Math.max(o - r, middle);
+        if (x > 0 && x < W - 1 && !m[i] && row[from] >= 0) {
           m[i] = 1;
-          q[i] = row[o];
+          q[i] = x < x0 + left.line || x > x1 - right.line ? dark : row[from];
         }
       }
+    }
   }
   // 点をすべて囲む、いちばん小さな多角形
   function hullOf(points) {

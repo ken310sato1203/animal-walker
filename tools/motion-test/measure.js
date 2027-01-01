@@ -252,6 +252,40 @@ window.measureFrame = (walker, svg, still) => {
     if (hole.length >= (line / 3) ** 2 && touch.has(BODY) && !sky && !seam) add('足の離れ', '足と体の間のすき間', extent(hole), spot(hole));
   }
 
+  // 奥の足のつけ根で、外側の線が体に届く前に内側へずれて、段の上に背景がのぞいている所。
+  // 大きさは、線の端が急に内側へずれた幅（線の太さの何倍か）。足の曲がりによるなだらかなずれは数えない
+  for (const k of [FRONT_FAR, HIND_FAR]) {
+    if (!alone[k]) continue;
+    const rise = Math.max(1, Math.round((line * 2) / 3)); // この高さの間のずれを見る
+    for (const side of [-1, 1]) {
+      const edge = new Map(); // 高さごとの、足の外側の端
+      let first = -1; // 端が背景と接して見えている、いちばん上の高さ
+      for (let y = 0; y < H; y++) {
+        let x = side < 0 ? 0 : W - 1;
+        while (x >= 0 && x < W && !alone[k][y * W + x]) x -= side;
+        if (x < 1 || x > W - 2) continue;
+        edge.set(y, x);
+        if (first < 0 && top[y * W + x] === k && top[y * W + x + side] < 0) first = y;
+      }
+      if (first < 0) continue;
+      let worst = 0,
+        at = -1;
+      for (let y = first; y < first + line * 3; y++) {
+        const [above, here, below] = [y - rise, y, y + rise].map(v => edge.get(v));
+        if (above === undefined || below === undefined) continue;
+        const shift = side * (here - above) - Math.max(0, side * (below - here));
+        if (shift <= worst || top[y * W + here] !== k) continue;
+        // 段のすぐ上が背景で、その上に体がある所だけ（ひざや足先の曲がりは数えない）
+        let up = y;
+        while (up > 0 && top[up * W + here] === k) up--;
+        const gap = up;
+        while (up > 0 && top[up * W + here] < 0) up--;
+        if (gap > up && y - up < line * 2 && top[up * W + here] === BODY) [worst, at] = [shift, gap * W + here];
+      }
+      if (at >= 0) add('足の離れ', '奥の足のつけ根の段', worst, spot([at]));
+    }
+  }
+
   /* ---- 線の切れ端 ---- */
   // 背景と接する所で、輪郭の線が細くなった所。大きさは、線の太さのうち欠けた割合（1なら、線がまったくない）。
   // 頭としっぽは、足の動きで変わらないので見ない
