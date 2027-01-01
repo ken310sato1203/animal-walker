@@ -81,7 +81,8 @@ function paintBehindThighs() {
         if (!hidden(i) || !outline[i] || !seen(i + s) || !seen(from)) continue;
         for (let n = 1 - SHAPE.fringe; n < SHAPE.behindLine; n++) {
           const at = i - s * n;
-          if (n < 0 ? seen(at) : hidden(at)) q[at] = colorAt[from];
+          // 足の上の端の近くは、足が動くとのぞくので塗らない
+          if (n < 0 ? seen(at) : hidden(at) && hidden(at - SHAPE.fringe * W)) q[at] = colorAt[from];
         }
       }
   // 奥の足に接する線のふちに残った、足の色のにじみを、線の色にそろえる
@@ -253,11 +254,26 @@ function thickenFarLeg({ k, m, q }, ext, { rows, left, right, fill, dark, isOthe
           break;
         }
 }
+// 足の地の色から、輪郭の線のふつうの太さまでの範囲を調べる関数を作る。線の太さは、背景に接する所で測る
+function withinLine(m) {
+  const R = EDGE.maxLine,
+    fill = m.map((v, i) => (v && !ink[i] ? 1 : 0)),
+    distanceTo = i => {
+      let d = Infinity;
+      for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) if (fill[i + a * W + b]) d = Math.min(d, Math.hypot(a, b));
+      return d;
+    },
+    edge = [];
+  for (let i = 0; i < W * H; i++) if (m[i] && ink[i] && around(i).some(j => j >= 0 && !mask[j])) edge.push(distanceTo(i));
+  const line = median(edge.filter(d => d <= R));
+  return i => !(line > 0) || distanceTo(i) <= line;
+}
 // つなぎ目を、となりのパーツに少し重ねる
 function overlapJoint({ k, m }, ext) {
   const e = legExt[k],
     onBody = !((k === FRONT_NEAR || k === HIND_NEAR || ext) && J[k].cy), // 胴体に重ねてよいか
     onLine = !ext && isLeg(k), // となりの足の線に重ねてよいか
+    isLine = onLine && withinLine(m), // 重ねた線が、ふつうの太さより太くならないようにする
     onOutline = ext && isFar(k); // 胴体の輪郭の線に重ねてよいか（裏に隠れるので、足が動いても線がつながって見える）
   const inLeg = i => {
     if (!e) return true;
@@ -269,7 +285,7 @@ function overlapJoint({ k, m }, ext) {
     widen(
       m,
       i => (onBody && lab[i] === BODY) ||
-        (onOutline && t < SHAPE.lineOverlap && outline[i] && lab[i] === BODY) || (onLine && t < SHAPE.lineOverlap && ink[i] && isLeg(lab[i]) && inLeg(i)),
+        (onOutline && t < SHAPE.lineOverlap && outline[i] && lab[i] === BODY) || (onLine && t < SHAPE.lineOverlap && ink[i] && isLeg(lab[i]) && inLeg(i) && isLine(i)),
     );
 }
 // 離れた小さな切れ端を消す

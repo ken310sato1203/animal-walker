@@ -135,6 +135,15 @@ window.measureFrame = (walker, svg, still) => {
     }
     return out;
   };
+  // ok の画素までの、おおよその距離。上からと下からの2回、となりの画素の値に足していく
+  const distancesTo = ok => {
+    const d = new Float32Array(N).fill(1e6);
+    for (let i = 0; i < N; i++) if (ok(i)) d[i] = 0;
+    const D = Math.SQRT2;
+    for (let i = W + 1; i < N; i++) if (d[i]) d[i] = Math.min(d[i], d[i - 1] + 1, d[i - W] + 1, d[i - W - 1] + D, d[i - W + 1] + D);
+    for (let i = N - W - 2; i >= 0; i--) if (d[i]) d[i] = Math.min(d[i], d[i + 1] + 1, d[i + W] + 1, d[i + W + 1] + D, d[i + W - 1] + D);
+    return d;
+  };
   const middle = a => (a.length ? [...a].sort((p, q) => p - q)[a.length >> 1] : 0);
   const spot = list => ({
     x: (list.reduce((s, i) => s + (i % W), 0) / list.length - 2) / ZOOM,
@@ -257,6 +266,21 @@ window.measureFrame = (walker, svg, still) => {
   }
   for (const b of islands(i => left.has(i)))
     add('線の切れ端', '輪郭の線が途切れた', line - Math.min(...b.map(i => left.get(i))), spot(b));
+
+  // 手前の足の枠線に、となりの足の線などがくっついて、外へはみ出した所。足の地の色から、線の太さより遠い線を調べる。
+  // ほかのパーツの線に重なる所は線がつながって見えるので、そこから離れた分だけを大きさとする。
+  // 胴体の中にある足の線は「おなかの線のずれ」で見るので、胴体の下の端より下だけを見る
+  const floor = new Int32Array(W).fill(-1);
+  for (let i = 0; i < N; i++) if (body[i]) floor[i % W] = (i / W) | 0;
+  for (const k of [FRONT_NEAR, HIND_NEAR]) {
+    if (!alone[k]) continue;
+    const others = Object.keys(alone).filter(o => +o !== k),
+      fromFill = distancesTo(i => alone[k][i] === 1),
+      fromLine = distancesTo(i => others.some(o => alone[o][i] === 2)),
+      over = i => Math.min(fromFill[i] - line, fromLine[i]);
+    for (const s of islands(i => top[i] === k && ink[i] && ((i / W) | 0) > floor[i % W] && over(i) > 0))
+      add('線の切れ端', '足の枠線からはみ出た', Math.max(...s.map(over)), spot(s));
+  }
 
   /* ---- おなかの線のずれ ---- */
   if (still && !hasBelly) return {};
