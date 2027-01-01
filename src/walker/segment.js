@@ -358,7 +358,8 @@ function fillNearLeg(j, k, c) {
   const lh = j.f.y - c.cy,
     take = i => {
       if (lab[i] === BODY && ov[i] === NONE) lab[i] = k;
-    };
+    },
+    edge = {}; // 左 (-1) と右 (1) の、足の線の外側の端
   for (let y = Math.max(0, Math.ceil(j.h.y)); y <= c.cy + lh * 0.4 && y < H; y++) {
     const ax = legAxisX(j, y);
     for (let x = Math.max(0, Math.ceil(ax - c.L(y))); x <= Math.min(W - 1, ax + c.R(y)); x++) take(y * W + x);
@@ -377,8 +378,13 @@ function fillNearLeg(j, k, c) {
       // 輪郭の線の外側まで足に入っていれば、胴体に戻す（足と一緒に動いて、おなかの線を隠さないように）
       let n = 0;
       while (n < EDGE.legSlack && lab[y * W + from - s * (n + 1)] === k && !outline[y * W + from - s * (n + 1)]) n++;
-      if (n < EDGE.legSlack && outline[y * W + from - s * (n + 1)] && y <= c.band(from).y)
+      // おなかの線と重なる高さでは、足の線の外側の端が見えないので、すぐ上の端に合わせる
+      const b = c.band(from);
+      if (y > b.y - b.t && y <= b.y && n === 0 && outline[y * W + from] && edge[s] !== undefined) n = clamp((from - s - edge[s]) * s, 0, EDGE.legSlack - 1);
+      if (n < EDGE.legSlack && outline[y * W + from - s * (n + 1)] && y <= b.y) {
+        edge[s] = from - s * (n + 1);
         for (; n > 0; n--) if (ov[y * W + from - s * n] === NONE) lab[y * W + from - s * n] = BODY;
+      }
     }
   }
 }
