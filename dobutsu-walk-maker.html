@@ -1411,6 +1411,43 @@ function makeWalker({ cfg, mk }) {
         }
     }
   }
+  // 手前の足：太ももの斜めの線がおなかの線より上へ続いていれば、つけ根の少し上まで足に入れる
+  // （つけ根より上は体と同じ動きなので、そこで分ければ、足が動いても線がずれない）
+  function takeThighLine(j, k, c) {
+    const s = c.skipR ? 1 : -1,
+      skip = c.skipR || c.skipL;
+    if (!skip) return;
+    const ax = legAxisX(j, c.cy),
+      to = Math.round(s > 0 ? ax + c.hi + skip : ax - c.lo - skip),
+      b = c.band(to),
+      above = b.y - b.t - 1, // おなかの線のすぐ上の高さ
+      stop = Math.max(1, Math.round(j.h.y) - SHAPE.overlap),
+      isLine = (x, y) => x > 0 && x < W - 1 && outline[y * W + x],
+      take = (x, y) => {
+        const i = y * W + x;
+        if (lab[i] === BODY && ov[i] === NONE) lab[i] = k;
+      };
+    // 高さ y で、x の近くにある線の、外側と内側の端
+    const lineNear = (x, y, reach) => {
+      for (let q = 0; q <= reach; q++)
+        for (const v of [x + q, x - q]) {
+          if (!isLine(v, y)) continue;
+          let [out, into] = [v, v];
+          while (isLine(out + s, y)) out += s;
+          while (isLine(into - s, y)) into -= s;
+          return Math.abs(out - into) < EDGE.maxLine ? { out, into } : null;
+        }
+      return null;
+    };
+    const first = lineNear(to, above, EDGE.maxLine);
+    // おなかの線と重なる高さでは、線の端が見えないので、すぐ上の端に合わせる
+    if (first) for (let y = above + 1; y <= b.y; y++) for (let x = to; (first.out - x) * s >= 0; x += s) take(x, y);
+    for (let y = above, l = first; l && y > stop; y--, l = lineNear(l.out, y, 3)) {
+      for (let x = l.out; (x - l.into) * s >= 0; x -= s) take(x, y);
+      // 線の内側も足に入れる（線が動いたあとに、反対側の色がのぞかないように）
+      if (y >= j.h.y) for (let x = l.into - s; (x - ax) * s > 0 && lab[y * W + x] === BODY; x -= s) take(x, y);
+    }
+  }
   // 奥の足：おなかの線の下に残った、輪郭の根元（出っぱり）を胴体から外す
   function trimFarRoot(j, k, c) {
     const lh = j.f.y - c.cy,
@@ -1486,7 +1523,9 @@ function makeWalker({ cfg, mk }) {
         b = c.band(i % W),
         h = J[k].h.y;
       if (y > b.y) continue;
-      mark(i, y > b.y - b.t ? UNDER_LINE : y < h + (c.cy - h) * 0.55 ? UNDER_HIP : UNDER_FILL, k);
+      // 太ももの斜めの線は、つけ根より上で体と足の両方に描き、切れ目ができないようにする
+      const overlaps = thighEnd[k] && y < h && outline[i];
+      mark(i, y > b.y - b.t || overlaps ? UNDER_LINE : y < h + (c.cy - h) * 0.55 ? UNDER_HIP : UNDER_FILL, k);
     }
     // 手前の足のすぐ横にある、ほかの足の中
     for (const k of near) {
@@ -1543,6 +1582,7 @@ function makeWalker({ cfg, mk }) {
     each(false, fillNearLeg);
     each(false, takeLineEnds);
     each(false, fillBelowBelly);
+    each(false, takeThighLine);
     each(true, trimFarRoot);
     markUnder(L, cuts);
     applyPaint();
