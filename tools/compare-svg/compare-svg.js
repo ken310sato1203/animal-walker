@@ -27,29 +27,44 @@ const change = (page, id, value) => page.evaluate(([id, value]) => {
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }, [id, value]);
 const click = (page, selector) => page.evaluate(s => document.querySelector(s).click(), selector);
-// 編集画面の上を、画面の幅と高さに対する割合 (0〜1) の位置でなぞる
-const drag = (page, points) => page.evaluate(points => {
-  const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+// 編集画面の上をなぞる。位置は、画面の幅と高さに対する割合 (0〜1) で書く
+const openEditor = (page, mode) => page.evaluate(mode => {
+  document.getElementById('fix').open = true;
+  document.querySelector(mode).click();
+  const cv = document.getElementById('cv');
   cv.setPointerCapture = () => {};
-  const fire = (type, [x, y]) => cv.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * x, clientY: r.top + r.height * y }));
-  fire('pointerdown', points[0]);
-  for (const p of points.slice(1)) fire('pointermove', p);
-  fire('pointerup', points.at(-1));
-}, points);
-const paint = async (page, color, points) => {
-  await page.evaluate(() => { document.getElementById('fix').open = true; });
-  await click(page, '#mP');
+  window.pen = (type, x, y) => {
+    const r = cv.getBoundingClientRect();
+    cv.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * x, clientY: r.top + r.height * y }));
+  };
+}, mode);
+const paint = async (page, color, from, to) => {
+  await openEditor(page, '#mP');
   await click(page, `#sws [data-k="${color}"]`);
-  await drag(page, points);
+  await page.evaluate(([from, to]) => { pen('pointerdown', ...from); pen('pointermove', ...to); pen('pointerup', ...to); }, [from, to]);
+};
+// 下の左から順に押していき、最初に見つかった関節を少し動かす
+const moveJoint = async page => {
+  await openEditor(page, '#mJ');
+  await page.evaluate(() => {
+    for (let y = .95; y > 0; y -= .05) for (let x = .05; x < 1; x += .05) {
+      pen('pointerdown', x, y);
+      if (document.getElementById('help').textContent.startsWith('選択中')) {
+        pen('pointermove', x + .03, y - .03);
+        return pen('pointerup', x + .03, y - .03);
+      }
+    }
+    throw new Error('関節が見つかりません');
+  });
 };
 const EDITS = [
   ['足の数を切り替える', async page => change(page, 'legs', await page.inputValue('#legs') === '2' ? '4' : '2')],
   ['しっぽの動きを切り替える', async page => change(page, 'tail', !await page.isChecked('#tail'))],
   ['自動でやり直す', page => click(page, '#auto')],
   ['元に戻す', page => click(page, '#undo')],
-  ['足をぬり直す', page => paint(page, 3, [[.45, .5], [.55, .7]])],
-  ['一部を消す', page => paint(page, 9, [[.3, .5], [.5, .55]])],
-  ['関節を動かす', async page => { await click(page, '#mJ'); await drag(page, [[.3, .6], [.34, .62]]); }],
+  ['足をぬり直す', page => paint(page, 3, [.45, .5], [.55, .7])],
+  ['一部を消す', page => paint(page, 9, [.3, .5], [.5, .55])],
+  ['関節を動かす', moveJoint],
   ['色の数を5にする', page => change(page, 'cols', 5)],
   ['背景を消さない', page => change(page, 'cut', false)],
 ];
@@ -74,7 +89,7 @@ async function framesAfter(page, action) {
   await page.waitForFunction(b => {
     const img = document.querySelector('#frames img');
     return img && img.src && img.src !== b;
-  }, before, { timeout: 30000 });
+  }, before, { timeout: 15000 });
   return page.evaluate(() => Promise.all(
     [...document.querySelectorAll('#frames img')].map(img => fetch(img.src).then(r => r.text()))));
 }
@@ -103,6 +118,7 @@ async function capture(browser, file, [name, open]) {
   const page = await browser.newPage({ reducedMotion: 'reduce' });
   await page.addInitScript(() => { const wait = window.setTimeout; window.setTimeout = (f, t) => wait(f, Math.min(t || 0, 10)); });
   const errors = [], result = {};
+  let scene = '開く';
   page.on('pageerror', e => errors.push(e.message));
   await page.route(/^https?:/, r => r.abort()); // フォントは結果に関係しないので読まない
   try {
@@ -111,9 +127,11 @@ async function capture(browser, file, [name, open]) {
     await framesAfter(page, () => open(page));
     for (const [gait, label] of Object.entries(GAITS))
       result[`${name}・${label}`] = await framesAfter(page, () => click(page, `#gaits [data-g="${gait}"]`));
-    for (const [label, edit] of EDITS)
+    for (const [label, edit] of EDITS) {
+      scene = label;
       result[`${name}・${label}`] = await framesAfter(page, () => edit(page));
-  } catch (e) { errors.push(e.message); }
+    }
+  } catch (e) { errors.push(`${scene}: ${e.message}`); }
   await page.close();
   if (errors.length) throw new Error(`${name}: ${errors.join(' / ')}`);
   return result;
