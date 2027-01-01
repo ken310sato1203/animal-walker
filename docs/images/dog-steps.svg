@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1470 760" width="980" height="507" role="img" aria-label="見本の犬を描く順番">
+<rect width="1470" height="760" fill="#fff"/>
+<defs>
+<g id="s1"><path d="M112 178 C76 172 44 142 52 104 C56 84 82 88 82 108 C82 130 104 138 128 146Z" fill="#e99b4c" stroke="#3b2a20" stroke-width="6"/></g>
+<g id="s2"><use href="#s1"/><path d="M122 146 C180 126 250 122 304 120 C340 126 354 160 345 186 C341 200 334 208 331 218 C328 250 330 280 328 302 C347 302 351 322 337 324 L300 324 C293 290 297 250 292 224 C250 231 205 231 163 223 C160 250 158 280 155 302 C174 302 178 322 164 324 L127 324 C120 290 123 250 115 220 C98 196 96 160 122 146Z" fill="#e99b4c" stroke="#3b2a20" stroke-width="6"/></g>
+<g id="s3"><use href="#s2"/><path d="M184 224 C206 208 250 208 274 223 C246 228 212 229 184 224Z" fill="#fff0d6"/></g>
+<g id="s4"><use href="#s3"/><path d="M300 140 C286 96 304 54 350 50 C392 48 408 74 410 96 C432 98 450 108 448 124 C444 144 414 150 392 152 C362 176 318 172 300 140Z" fill="#e99b4c" stroke="#3b2a20" stroke-width="6"/></g>
+<g id="s5"><use href="#s4"/><path d="M394 148 C380 130 392 104 412 98 C434 98 448 110 446 124 C440 142 414 148 394 148Z" fill="#fff0d6"/></g>
+<g id="s6"><use href="#s5"/><path d="M326 58 C304 50 286 72 288 102 C292 124 314 122 320 104 C324 90 330 74 326 58Z" fill="#8a4f22" stroke="#3b2a20" stroke-width="6"/><path d="M436 100 C450 98 456 110 446 116 C436 118 430 106 436 100Z" fill="#3b2a20" stroke="#3b2a20" stroke-width="6"/><path d="M374 88 L375 95" fill="none" stroke="#3b2a20" stroke-width="6"/><path d="M412 132 C424 136 434 132 440 126" fill="none" stroke="#3b2a20" stroke-width="6"/><path d="M308 158 C328 176 350 176 372 166" fill="none" stroke="#d23b2a" stroke-width="10"/></g>
+</defs>
+<g stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(10 10)"><rect width="470" height="350" rx="12" fill="#f6f6f3" stroke="#d5d5cf" stroke-width="2"/><use href="#s1"/><circle cx="32" cy="32" r="20" fill="#333"/><text x="32" y="41" font-family="sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#fff">1</text></g>
+<g transform="translate(500 10)"><rect width="470" height="350" rx="12" fill="#f6f6f3" stroke="#d5d5cf" stroke-width="2"/><use href="#s2"/><circle cx="32" cy="32" r="20" fill="#333"/><text x="32" y="41" font-family="sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#fff">2</text></g>
+<g transform="translate(990 10)"><rect width="470" height="350" rx="12" fill="#f6f6f3" stroke="#d5d5cf" stroke-width="2"/><use href="#s3"/><circle cx="32" cy="32" r="20" fill="#333"/><text x="32" y="41" font-family="sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#fff">3</text></g>
+<g transform="translate(10 385)"><rect width="470" height="350" rx="12" fill="#f6f6f3" stroke="#d5d5cf" stroke-width="2"/><use href="#s4"/><circle cx="32" cy="32" r="20" fill="#333"/><text x="32" y="41" font-family="sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#fff">4</text></g>
+<g transform="translate(500 385)"><rect width="470" height="350" rx="12" fill="#f6f6f3" stroke="#d5d5cf" stroke-width="2"/><use href="#s5"/><circle cx="32" cy="32" r="20" fill="#333"/><text x="32" y="41" font-family="sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#fff">5</text></g>
+<g transform="translate(990 385)"><rect width="470" height="350" rx="12" fill="#f6f6f3" stroke="#d5d5cf" stroke-width="2"/><use href="#s6"/><circle cx="32" cy="32" r="20" fill="#333"/><text x="32" y="41" font-family="sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#fff">6</text></g>
+</g>
+</svg>
