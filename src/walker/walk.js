@@ -37,148 +37,153 @@ const smooth = (a, b, x) => {
 };
 const rotate = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
 const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+const mix = (p, q, w) => [p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w];
+const TURN = Math.PI * 2;
+const legLength = j => distance(j.h, j.k) + distance(j.k, j.f);
+// 太い足で、ここから下の形を保つ高さ
+const firmY = j => (j.cy ? j.cy + (j.f.y - j.cy) * 0.5 : j.k.y);
 function footPos(t, g, stride, lift) {
   const p = ((t % 1) + 1) % 1;
   if (p < g.duty) return { x: stride * (0.5 - p / g.duty), y: 0, s: 0 };
   const s = (p - g.duty) / (1 - g.duty);
   return { x: stride * (smooth(0, 1, s) - 0.5), y: -lift * Math.sin(Math.PI * s), s: Math.sin(Math.PI * s) };
 }
+// 足の長さと太さから、動きの大きさを決める
+//   L: 足の長さの平均　fat: 足の太さ (0〜1)　chub: 太い足の動かし方を混ぜる割合 (0〜1)　bounce: 体のはずみ
+function motionSize() {
+  const legs = drawnLegs().map(k => J[k]),
+    L = legs.reduce((s, j) => s + distance(j.h, j.k) + distance(j.k, j.f), 0) / legs.length;
+  // 足の太さは全部の足の平均で判断し、太く短い足は動きの大きさに上限を設ける（つけ根がくびれないように）
+  const thickness = legs.reduce((s, j) => s + ((j.w || 0) * 2) / legLength(j), 0) / legs.length,
+    fat = clamp((thickness - 0.35) / 0.22, 0, 1),
+    chub = smooth(0.4, 0.9, fat);
+  const room = Math.min(...legs.map(j => firmY(j) - j.h.y).filter(v => v > 4), L);
+  // m に近づくほど増え方をゆるめ、m を超えないようにする
+  const soft = (v, m) => (v <= m * 0.7 ? v : m * 0.7 + m * 0.3 * (1 - Math.exp(-(v - m * 0.7) / (m * 0.3))));
+  const cap = (v, m) => v + (soft(v, m) - v) * chub;
+  return {
+    L,
+    fat,
+    chub,
+    stride: soft(cap((L * cfg.stride) / 100, room * 1.25), L * 1.05),
+    lift: cap((L * cfg.lift) / 100, room * 0.36),
+    bounce: (cfg.bob / 100) * (1 - chub * 0.45),
+  };
+}
+// 体の揺れ。move は点を動かす関数、dy は上下の動き
+function swayBody(t, g, d, { L, bounce }) {
+  const cx = (J[FRONT_NEAR].h.x + J[HIND_NEAR].h.x) / 2,
+    cy = (J[FRONT_NEAR].h.y + J[HIND_NEAR].h.y) / 2 - L * 0.3,
+    dy = -Math.cos(TURN * g.fr * (t - 0.05)) * g.bob * L * bounce,
+    tilt = Math.sin(TURN * t) * g.pitch * bounce * d;
+  const move = (x, y) => {
+    const r = rotate(x - cx, y - cy, tilt);
+    return [r[0] + cx, r[1] + cy + dy];
+  };
+  return { move, dy };
+}
+// つけ根 hip と足首 foot の位置から、ひざの位置と、太もも・すねの向きを決める。scale は足を伸び縮みさせる倍率
+function bendLeg(j, hip, foot, firmness, kneeSide) {
+  const l1 = distance(j.h, j.k) || 1,
+    l2 = distance(j.k, j.f) || 1,
+    vx = foot[0] - hip[0],
+    vy = foot[1] - hip[1],
+    D = Math.hypot(vx, vy) || 1,
+    reach = D / ((l1 + l2) * 0.999),
+    scale = reach >= 1 ? reach : 1 + (Math.max(0.55, reach) - 1) * firmness,
+    a = l1 * scale,
+    c = l2 * scale;
+  // 絵でひざが曲がっていれば、その向きに曲げる。まっすぐなら kneeSide の向き
+  const bent = ((j.f.x - j.h.x) * (j.k.y - j.h.y) - (j.f.y - j.h.y) * (j.k.x - j.h.x)) / (l1 + l2) ** 2,
+    bend = Math.abs(bent) > 0.03 ? Math.sign(bent) : kneeSide;
+  const thigh = Math.atan2(vy, vx) + bend * Math.acos(clamp((a * a + D * D - c * c) / (2 * a * D), -1, 1)),
+    knee = [hip[0] + Math.cos(thigh) * a, hip[1] + Math.sin(thigh) * a],
+    shin = Math.atan2(foot[1] - knee[1], foot[0] - knee[0]);
+  return { l1, l2, scale, thigh, knee, shin };
+}
+// 太い足：足先は形を保ち、上だけを斜めにずらす。start は体と一緒に動かした位置
+function slideThickLeg(j, foot, dy, start, x, y) {
+  const y1 = firmY(j),
+    u = clamp((y - j.h.y) / (y1 - j.h.y || 1), 0, 1),
+    e = u * 0.55 + smooth(0, 1, u) * 0.45;
+  // 斜めにずらした分だけ横に太らせ、見た目の太さを保つ
+  const height = Math.max(6, y1 - j.h.y + foot[1] - j.f.y - dy),
+    slope =
+      ((foot[0] - j.f.x) / height) *
+      (u > 0 && u < 1 ? 0.55 + 0.45 * 6 * u * (1 - u) : 0) *
+      Math.min(1, u * 5) *
+      Math.min(1, (1 - u) * 5),
+    wider = Math.min(1.45, Math.sqrt(1 + slope * slope)) - 1;
+  return [
+    start[0] + (x + foot[0] - j.f.x - start[0]) * e + (x - legAxisX(j, y)) * wider,
+    start[1] + (y + foot[1] - j.f.y - start[1]) * e,
+  ];
+}
+// 足 k の点を動かす関数。描いていない奥の足 (twin) は、手前の足を少しずらして使う
+function moveLeg(k, t, g, d, size, body) {
+  const { L, fat, chub, stride, lift } = size,
+    twin = onlyTwoLegs() && isFar(k),
+    j = J[twin ? nearOf(k) : k],
+    ox = twin ? d * L * (k === FRONT_FAR ? -0.13 : 0.13) : 0,
+    oy = twin ? -L * 0.05 : 0;
+  const step = footPos(t + g.off[k], g, stride, lift),
+    hip = body.move(j.h.x, j.h.y),
+    foot = [j.f.x + d * step.x, j.f.y + step.y],
+    kneeSide = (isFront(k) ? -1 : 1) * d, // 前足は前、後ろ足は後ろへ曲げる
+    { l1, l2, scale, thigh, knee, shin } = bendLeg(j, hip, foot, Math.max(fat, g.firm), kneeSide);
+  const thigh0 = Math.atan2(j.k.y - j.h.y, j.k.x - j.h.x), // 絵での向き
+    shin0 = Math.atan2(j.f.y - j.k.y, j.f.x - j.k.x),
+    blend = 0.35 * Math.min(l1, l2), // ひざと足首で、動きをなめらかにつなぐ幅
+    ux = (j.f.x - j.h.x) / distance(j.h, j.f),
+    uy = (j.f.y - j.h.y) / distance(j.h, j.f),
+    toe = d * 0.35 * step.s;
+  // 絵の点 o を中心に向き from だった骨を、点 to を中心に向き angle へ動かす
+  const bone = (x, y, o, from, angle, to) => {
+    const v = rotate(x - o.x, y - o.y, -from),
+      z = rotate(v[0] * scale, v[1], angle);
+    return [to[0] + z[0], to[1] + z[1]];
+  };
+  return (x, y) => {
+    const start = body.move(x, y);
+    // 体、太もも、すね、足先の動きを、つけ根から順になめらかにつなぐ
+    let p = mix(
+      start,
+      bone(x, y, j.h, thigh0, thigh, hip),
+      smooth(0, l1 * (0.5 + 0.35 * g.firm), (x - j.h.x) * Math.cos(thigh0) + (y - j.h.y) * Math.sin(thigh0)),
+    );
+    p = mix(p, bone(x, y, j.k, shin0, shin, knee), smooth(-blend, blend, (x - j.k.x) * ux + (y - j.k.y) * uy));
+    const f = rotate(x - j.f.x, y - j.f.y, toe);
+    p = mix(p, [foot[0] + f[0], foot[1] + f[1]], smooth(-blend, 0, (x - j.f.x) * ux + (y - j.f.y) * uy));
+    if (chub) p = mix(p, slideThickLeg(j, foot, body.dy, start, x, y), chub);
+    return [p[0] + ox, p[1] + oy];
+  };
+}
+// 点 o を中心に、e のほうへ伸びたパーツ（頭としっぽ）を振る。angle は、つけ根からの割合 u での角度
+function swingPart(o, e, angle, body) {
+  const l = distance(o, e) || 1,
+    ux = (e.x - o.x) / l,
+    uy = (e.y - o.y) / l;
+  return (x, y) => {
+    const u = ((x - o.x) * ux + (y - o.y) * uy) / l,
+      r = rotate(x - o.x, y - o.y, angle(Math.max(0, u)) * smooth(0, 0.5, u));
+    return body.move(o.x + r[0], o.y + r[1]);
+  };
+}
+// 時刻 t (0〜1) の姿勢。fn(k) は、パーツ k の点を動かす関数を返す
 function pose(t) {
   const g = GAITS[cfg.gait],
     d = dirOf(),
-    T = Math.PI * 2,
-    legs = drawnLegs();
-  const L = legs.reduce((s, k) => s + distance(J[k].h, J[k].k) + distance(J[k].k, J[k].f), 0) / legs.length;
-  // 足の太さは全部の足の平均で判断し、太く短い足は動きの大きさに上限を設ける（つけ根がくびれないように）
-  const fat = Math.max(
-      0,
-      Math.min(
-        1,
-        (legs.reduce((s, k) => s + ((J[k].w || 0) * 2) / (distance(J[k].h, J[k].k) + distance(J[k].k, J[k].f)), 0) /
-          legs.length -
-          0.35) /
-          0.22,
-      ),
-    ),
-    chub = smooth(0.4, 0.9, fat);
-  const room = Math.min(
-      ...legs
-        .map(k => {
-          const j = J[k];
-          return (j.cy ? j.cy + (j.f.y - j.cy) * 0.5 : j.k.y) - j.h.y;
-        })
-        .filter(v => v > 4),
-      L,
-    ),
-    soft = (v, m) => (v <= m * 0.7 ? v : m * 0.7 + m * 0.3 * (1 - Math.exp(-(v - m * 0.7) / (m * 0.3))));
-  const cap = (v, m) => v + (soft(v, m) - v) * chub,
-    stride = soft(cap((L * cfg.stride) / 100, room * 1.25), L * 1.05),
-    lift = cap((L * cfg.lift) / 100, room * 0.36),
-    b = (cfg.bob / 100) * (1 - chub * 0.45);
-  const cx = (J[FRONT_NEAR].h.x + J[HIND_NEAR].h.x) / 2,
-    cy = (J[FRONT_NEAR].h.y + J[HIND_NEAR].h.y) / 2 - L * 0.3,
-    py = -Math.cos(T * g.fr * (t - 0.05)) * g.bob * L * b,
-    pa = Math.sin(T * t) * g.pitch * b * d;
-  const B = (x, y) => {
-    const r = rotate(x - cx, y - cy, pa);
-    return [r[0] + cx, r[1] + cy + py];
+    size = motionSize(),
+    body = swayBody(t, g, d, size);
+  const nod = () => d * g.nod * size.bounce * Math.sin(TURN * g.fr * t - 0.9),
+    wag = u => (d * cfg.tailA * Math.PI) / 180 + 0.2 * Math.sin(TURN * t - u * 1.4) * Math.min(1.3, 0.4 + u);
+  const fn = k => {
+    if (k === BODY) return body.move;
+    if (k === HEAD) return swingPart(J.neck, J.head, nod, body);
+    if (k === TAIL) return swingPart(J.tail, J.tip, wag, body);
+    return moveLeg(k, t, g, d, size, body);
   };
-  const leg = k => {
-    const twin = onlyTwoLegs() && isFar(k),
-      j = J[twin ? nearOf(k) : k],
-      ox = twin ? d * L * (k === FRONT_FAR ? -0.13 : 0.13) : 0,
-      oy = twin ? -L * 0.05 : 0,
-      fp = footPos(t + g.off[k], g, stride, lift);
-    const Hn = B(j.h.x, j.h.y),
-      F = [j.f.x + d * fp.x, j.f.y + fp.y],
-      l1 = distance(j.h, j.k) || 1,
-      l2 = distance(j.k, j.f) || 1;
-    const vx = F[0] - Hn[0],
-      vy = F[1] - Hn[1],
-      D = Math.hypot(vx, vy) || 1,
-      s0 = D / ((l1 + l2) * 0.999),
-      s = s0 >= 1 ? s0 : 1 + (Math.max(0.55, s0) - 1) * Math.max(fat, GAITS[cfg.gait].firm),
-      a = l1 * s,
-      c = l2 * s;
-    const cr = ((j.f.x - j.h.x) * (j.k.y - j.h.y) - (j.f.y - j.h.y) * (j.k.x - j.h.x)) / (l1 + l2) ** 2;
-    const bend = Math.abs(cr) > 0.03 ? Math.sign(cr) : (isFront(k) ? -1 : 1) * d; // 前足は前、後ろ足は後ろへ曲げる
-    const A = Math.atan2(vy, vx) + bend * Math.acos(Math.max(-1, Math.min(1, (a * a + D * D - c * c) / (2 * a * D))));
-    const Kn = [Hn[0] + Math.cos(A) * a, Hn[1] + Math.sin(A) * a],
-      A2 = Math.atan2(F[1] - Kn[1], F[0] - Kn[0]);
-    const r1 = Math.atan2(j.k.y - j.h.y, j.k.x - j.h.x),
-      r2 = Math.atan2(j.f.y - j.k.y, j.f.x - j.k.x),
-      q = 0.35 * Math.min(l1, l2);
-    const ux = (j.f.x - j.h.x) / distance(j.h, j.f),
-      uy = (j.f.y - j.h.y) / distance(j.h, j.f),
-      toe = d * 0.35 * fp.s;
-    const bone = (px, py, o, r, A, O) => {
-      const v = rotate(px - o.x, py - o.y, -r);
-      v[0] *= s;
-      const z = rotate(v[0], v[1], A);
-      return [O[0] + z[0], O[1] + z[1]];
-    };
-    const mix = (p, q, w) => [p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w];
-    const slide = chub,
-      y1 = j.cy ? j.cy + (j.f.y - j.cy) * 0.5 : j.k.y; // 太い足：足先は形を保ち、上だけを斜めにずらす
-    return (x, y) => {
-      let p = B(x, y);
-      const b0 = p;
-      p = mix(
-        p,
-        bone(x, y, j.h, r1, A, Hn),
-        smooth(0, l1 * (0.5 + 0.35 * GAITS[cfg.gait].firm), (x - j.h.x) * Math.cos(r1) + (y - j.h.y) * Math.sin(r1)),
-      );
-      p = mix(p, bone(x, y, j.k, r2, A2, Kn), smooth(-q, q, (x - j.k.x) * ux + (y - j.k.y) * uy));
-      const f = rotate(x - j.f.x, y - j.f.y, toe);
-      p = mix(p, [F[0] + f[0], F[1] + f[1]], smooth(-q, 0, (x - j.f.x) * ux + (y - j.f.y) * uy));
-      if (slide) {
-        const u = Math.max(0, Math.min(1, (y - j.h.y) / (y1 - j.h.y || 1))),
-          e = u * 0.55 + smooth(0, 1, u) * 0.45;
-        // 斜めにずらした分だけ横に太らせ、見た目の太さを保つ
-        const H1 = Math.max(6, y1 - j.h.y + F[1] - j.f.y - py),
-          sl =
-            ((F[0] - j.f.x) / H1) *
-            (u > 0 && u < 1 ? 0.55 + 0.45 * 6 * u * (1 - u) : 0) *
-            Math.min(1, u * 5) *
-            Math.min(1, (1 - u) * 5),
-          wd = Math.min(1.45, Math.sqrt(1 + sl * sl)) - 1,
-          ax = legAxisX(j, y);
-        p = mix(
-          p,
-          [b0[0] + (x + F[0] - j.f.x - b0[0]) * e + (x - ax) * wd, b0[1] + (y + F[1] - j.f.y - b0[1]) * e],
-          slide,
-        );
-      }
-      return [p[0] + ox, p[1] + oy];
-    };
-  };
-  const swing = (o, e, ang, R) => {
-    const l = distance(o, e) || 1,
-      ux = (e.x - o.x) / l,
-      uy = (e.y - o.y) / l;
-    return (x, y) => {
-      const u = ((x - o.x) * ux + (y - o.y) * uy) / l,
-        r = rotate(x - o.x, y - o.y, ang(Math.max(0, u)) * smooth(0, R, u));
-      return B(o.x + r[0], o.y + r[1]);
-    };
-  };
-  return {
-    stride,
-    duty: g.duty,
-    fn: k =>
-      k === BODY
-        ? B
-        : k === HEAD
-          ? swing(J.neck, J.head, () => d * g.nod * b * Math.sin(T * g.fr * t - 0.9), 0.5)
-          : k === TAIL
-            ? swing(
-                J.tail,
-                J.tip,
-                u => (d * cfg.tailA * Math.PI) / 180 + 0.2 * Math.sin(T * t - u * 1.4) * Math.min(1.3, 0.4 + u),
-                0.5,
-              )
-            : leg(k),
-  };
+  return { stride: size.stride, duty: g.duty, fn };
 }
 const hex = (c, m) =>
   '#' +

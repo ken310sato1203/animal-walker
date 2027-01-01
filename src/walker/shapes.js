@@ -51,212 +51,238 @@ function trace(inside) {
     }
   return loops;
 }
-function buildParts() {
-  const N = W * H;
-  parts = [];
-  // 太ももの後ろの胴体：足が動いてもすき間が出ないよう、中の線を消して塗っておく。外側の輪郭は足のほうに任せる
-  const qb = colorAt.slice();
-  {
-    const m = mostUsedColor(i => under[i] && under[i] < UNDER_HIP && !ink[i]),
-      dark = mostUsedColor(i => ink[i] && lab[i] === BODY);
-    for (let y = 0; y < H; y++)
-      for (let x = 0; x < W; x++) {
-        const i = y * W + x;
-        if (under[i]) {
-          if (!keep[i] && (x < 14 || x > W - 15 || !mask[i - 13] || !mask[i + 13])) {
-            if (under[i] !== UNDER_HIP) under[i] = 0;
-          } else if (under[i] === UNDER_LINE) qb[i] = dark;
-          else if (under[i] < UNDER_HIP && underColor[i] < NO_COLOR) qb[i] = underColor[i];
-          else if (ink[i]) qb[i] = m;
-        }
-      }
-    for (const [x, y] of seams)
-      for (let q = 0; q < 4; q++) {
-        const i = (y - q) * W + x;
-        if (lab[i] === BODY) qb[i] = dark;
-      }
+
+/* ---- パーツの形を作る ----
+   作りかけの形は { k: パーツの番号, m: 形の中の画素は1, q: 画素ごとの色 } で表し、少しずつ足したり削ったりする */
+// 太ももの後ろの胴体：足が動いてもすき間が出ないよう、中の線を消して塗っておく。外側の輪郭は足のほうに任せる。
+// 塗ったあとの色を返し、輪郭に近くて塗らない所は under から外す
+function paintBehindThighs() {
+  const q = colorAt.slice(),
+    fill = mostUsedColor(i => under[i] && under[i] < UNDER_HIP && !ink[i]),
+    dark = mostUsedColor(i => ink[i] && lab[i] === BODY);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (!under[i]) continue;
+      if (!keep[i] && (x < 14 || x > W - 15 || !mask[i - 13] || !mask[i + 13])) {
+        if (under[i] !== UNDER_HIP) under[i] = 0;
+      } else if (under[i] === UNDER_LINE) q[i] = dark;
+      else if (under[i] < UNDER_HIP && underColor[i] < NO_COLOR) q[i] = underColor[i];
+      else if (ink[i]) q[i] = fill;
+    }
+  for (const [x, y] of seams)
+    for (let n = 0; n < 4; n++) {
+      const i = (y - n) * W + x;
+      if (lab[i] === BODY) q[i] = dark;
+    }
+  return q;
+}
+// パーツ k に分けた画素。1つもなければ null
+function pixelsOf(k) {
+  const m = new Uint8Array(W * H);
+  let any = false;
+  for (let i = 0; i < W * H; i++)
+    if (lab[i] === k || (k === BODY && under[i] && ov[i] !== ERASE)) {
+      m[i] = 1;
+      any = true;
+    }
+  return any ? m : null;
+}
+// ok の画素へ、形を外側に1つ分だけ広げる
+function widen(m, ok) {
+  const before = m.slice();
+  for (let i = W; i < W * H - W; i++) if (!before[i] && ok(i) && touches(before, i)) m[i] = 1;
+}
+// 胴体の裏に隠れた太もも：足の断面を、そのままつけ根まで延ばす
+function extendThigh({ k, m, q }, ext) {
+  const xr = ext.ax(ext.yr),
+    row = [];
+  for (let o = -ext.lo; o <= ext.hi; o++) {
+    const i = ext.yr * W + xr + o;
+    row.push(xr + o >= 0 && xr + o < W && (lab[i] === k || (ink[i] && mask[i])) ? colorAt[i] : -1);
   }
-  for (const k of [BODY, HEAD, TAIL, ...drawnLegs()]) {
-    const m = new Uint8Array(N);
-    let any = 0;
-    for (let i = 0; i < N; i++)
-      if (lab[i] === k || (k === BODY && under[i] && ov[i] !== ERASE)) {
+  // 断面の抜けは、となりの色で埋める
+  const first = row.findIndex(v => v >= 0),
+    last = row.length - 1 - [...row].reverse().findIndex(v => v >= 0);
+  if (first >= 0) for (let i = first + 1; i < last; i++) if (row[i] < 0) row[i] = row[i - 1];
+  for (let y = Math.max(1, ext.y0); y < ext.yr; y++)
+    for (let o = 0; o < row.length; o++) {
+      const x = ext.ax(y) + o - ext.lo,
+        i = y * W + x;
+      if (x > 0 && x < W - 1 && !m[i] && row[o] >= 0) {
         m[i] = 1;
-        any = 1;
+        q[i] = row[o];
       }
-    if (!any) continue;
-    if (k === BODY)
-      for (let t = 0; t < 6; t++) {
-        const a = m.slice();
-        for (let i = W; i < N - W; i++) if (!a[i] && ink[i] && lab[i] === HEAD && touches(a, i)) m[i] = 1;
+    }
+}
+// 点をすべて囲む、いちばん小さな多角形
+function hullOf(points) {
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]),
+    sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = p => {
+    const h = [];
+    for (const v of p) {
+      while (h.length > 1 && cross(h[h.length - 2], h[h.length - 1], v) <= 0) h.pop();
+      h.push(v);
+    }
+    h.pop();
+    return h;
+  };
+  return [...half(sorted), ...half([...sorted].reverse())];
+}
+// 手前の足に隠れた部分を、見えている形の外周に沿って補い、輪郭を付ける
+function completeHiddenLeg(shape, ext) {
+  const { k } = shape,
+    rows = rowSpans(k, ext.yr);
+  if (rows.length <= 4) return;
+  const leg = {
+    rows,
+    left: rows.map(v => [v.left, v.y]),
+    right: rows.map(v => [v.right, v.y]),
+    fill: mostUsedColor(i => i >= ext.yr * W && lab[i] === k && !ink[i]), // 足の地の色
+    dark: mostUsedColor(i => ink[i]), // 輪郭の色
+    isOther: l => isLeg(l) && l !== k, // ほかの足か
+  };
+  fillHiddenPart(shape, ext, leg);
+  outlineHiddenPart(shape, ext, leg);
+  if (isFar(k)) thickenFarLeg(shape, ext, leg);
+}
+// 見えている形の外周の内側で、ほかの足に隠れた所を塗る
+function fillHiddenPart({ m, q }, ext, { left, right, fill, isOther }) {
+  const g = mk(W, H).getContext('2d');
+  g.beginPath();
+  for (const v of hullOf([...left, ...right])) g.lineTo(v[0] + 0.5, v[1] + 0.5);
+  g.fill();
+  const inside = g.getImageData(0, 0, W, H).data;
+  for (let i = ext.yr * W; i < W * H; i++)
+    if (inside[i * 4 + 3] > 128 && isOther(lab[i])) {
+      m[i] = 1;
+      q[i] = fill;
+    }
+}
+// 形の端のうち、ほかの足に接する所に輪郭を付ける
+function outlineHiddenPart({ m, q }, ext, { dark, isOther }) {
+  const isEdge = i => {
+    for (let z = 1; z < SHAPE.outline; z++)
+      for (const o of [-z, z, -z * W, z * W])
+        if (!m[i + o] && (isOther(lab[i + o]) || isOther(lab[i + 2 * o]))) return true;
+    return false;
+  };
+  for (let y = ext.yr; y < H - 5; y++)
+    for (let x = 5; x < W - 5; x++) {
+      const i = y * W + x;
+      if (m[i] && isEdge(i)) q[i] = dark;
+    }
+}
+// 奥の足の太さは、手前の足より少し細い程度にそろえる。足りない分は、手前の足に隠れている側へ広げる
+function thickenFarLeg({ k, m, q }, ext, { rows, left, right, fill, dark, isOther }) {
+  const width = rows => median(rows.map(v => v.right - v.left + 1)),
+    need = Math.round(width(rowSpans(nearOf(k), ext.yr)) * SHAPE.farWidth - width(rows));
+  // 左 (s=-1) か右 (s=1) の端が、ほかの足に隠れている割合
+  const hidden = s =>
+    (s < 0 ? left : right).filter(([x, y]) => {
+      for (let z = 1; z < 9; z++) if (isOther(lab[y * W + x + s * z])) return true;
+      return false;
+    }).length / rows.length;
+  const hl = hidden(-1),
+    hr = hidden(1),
+    side = hl >= hr ? -1 : 1; // 広げる向き
+  if (!(need > 2 && Math.max(hl, hr) > 0.4)) return;
+  // near は広げる側の端、far は反対側の端
+  const near = median((side < 0 ? left : right).map(v => v[0])),
+    farEdge = side < 0 ? right : left,
+    farXs = farEdge.map(v => v[0]),
+    far = side < 0 ? Math.max(...farXs) : Math.min(...farXs),
+    farAt = new Map(farEdge.map(([x, y]) => [y, x])),
+    bottom = rows[rows.length - 1].y,
+    added = new Uint8Array(W * H);
+  for (let y = Math.max(1, ext.y0); y <= bottom; y++) {
+    const visible = y >= ext.yr,
+      dx = visible ? 0 : ext.ax(y) - ext.ax(ext.yr),
+      o = visible ? farAt.get(y) : null,
+      // 足先が細くなる分だけ、広げる幅を減らす
+      taper = o != null && y > bottom - (bottom - ext.yr) * 0.45 ? Math.abs(far - o) : 0,
+      from = Math.round(near + side * need - side * taper + dx),
+      to = Math.round((near + far) / 2 + dx);
+    for (let x = from; side < 0 ? x <= to : x >= to; x -= side) {
+      const i = y * W + x;
+      if (x < 1 || x > W - 2) continue;
+      if (!m[i] || (q[i] === dark && y < bottom - 5)) {
+        m[i] = 1;
+        q[i] = fill;
+        added[i] = 1;
       }
-    let q = k === BODY ? qb : colorAt;
-    const ext = farTop[k];
+    }
+  }
+  // 広げた所の端に、輪郭を付ける
+  for (let i = W * 5; i < W * H - W * 5; i++)
+    if (added[i])
+      for (let z = 1; z < SHAPE.outline; z++)
+        if (!m[i + side * z] || !m[i + z * W]) {
+          q[i] = dark;
+          break;
+        }
+}
+// つなぎ目を、となりのパーツに少し重ねる
+function overlapJoint({ k, m }, ext) {
+  const e = legExt[k],
+    onBody = !((k === FRONT_NEAR || k === HIND_NEAR || ext) && J[k].cy), // 胴体に重ねてよいか
+    onLine = !ext && isLeg(k); // となりの足の線に重ねてよいか
+  const inLeg = i => {
+    if (!e) return true;
+    const y = (i / W) | 0,
+      d = (i % W) - e.ax(y);
+    return d >= -e.lo(y) && d <= e.hi(y);
+  };
+  for (let t = 0; t < SHAPE.overlap; t++)
+    widen(
+      m,
+      i => (onBody && lab[i] === BODY) || (onLine && t < SHAPE.lineOverlap && ink[i] && isLeg(lab[i]) && inLeg(i)),
+    );
+}
+// 離れた小さな切れ端を消す
+function dropScraps(m) {
+  eachIsland(
+    i => m[i],
+    c => {
+      if (c.length < SHAPE.scrap) for (const p of c) m[p] = 0;
+    },
+  );
+}
+// 色ごとに輪郭をなぞる
+function pathsOf({ m, q }) {
+  const paths = [];
+  for (let c = 0; c < palette.length; c++) {
+    const z = new Uint8Array(W * H);
+    let n = 0;
+    for (let i = 0; i < W * H; i++)
+      if (m[i] && q[i] === c) {
+        z[i] = 1;
+        n++;
+      }
+    if (n > SHAPE.minFill) {
+      const l = trace(z);
+      if (l.length) paths.push({ c, l });
+    }
+  }
+  return paths;
+}
+function buildParts() {
+  parts = [];
+  const bodyColors = paintBehindThighs();
+  for (const k of [BODY, HEAD, TAIL, ...drawnLegs()]) {
+    const m = pixelsOf(k);
+    if (!m) continue;
+    const ext = farTop[k], // 胴体の裏から出ている足だけにある
+      shape = { k, m, q: k === BODY ? bodyColors : ext ? colorAt.slice() : colorAt };
+    // 胴体は、頭との境目の線も描く
+    if (k === BODY) for (let t = 0; t < 6; t++) widen(m, i => ink[i] && lab[i] === HEAD);
     if (ext) {
-      q = colorAt.slice();
-      const xr = ext.ax(ext.yr),
-        row = [];
-      for (let o = -ext.lo; o <= ext.hi; o++) {
-        const i = ext.yr * W + xr + o;
-        row.push(xr + o >= 0 && xr + o < W && (lab[i] === k || (ink[i] && mask[i])) ? colorAt[i] : -1);
-      }
-      // 断面の抜けは、となりの色で埋める
-      const A = row.findIndex(v => v >= 0),
-        B = row.length - 1 - [...row].reverse().findIndex(v => v >= 0);
-      if (A >= 0) for (let i = A + 1; i < B; i++) if (row[i] < 0) row[i] = row[i - 1];
-      for (let y = Math.max(1, ext.y0); y < ext.yr; y++)
-        for (let o = 0; o < row.length; o++) {
-          const x = ext.ax(y) + o - ext.lo,
-            i = y * W + x;
-          if (x > 0 && x < W - 1 && !m[i] && row[o] >= 0) {
-            m[i] = 1;
-            q[i] = row[o];
-          }
-        }
+      extendThigh(shape, ext);
+      completeHiddenLeg(shape, ext);
     }
-    if (ext) {
-      // 手前の足に隠れた部分を、見えている形の外周に沿って補い、輪郭を付ける
-      const near = l => isLeg(l) && l !== k,
-        rows = rowSpans(k, ext.yr),
-        L = rows.map(v => [v.left, v.y]),
-        R = rows.map(v => [v.right, v.y]),
-        own = mostUsedColor(i => i >= ext.yr * W && lab[i] === k && !ink[i]),
-        dk = mostUsedColor(i => ink[i]);
-      if (L.length > 4) {
-        const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]),
-          pts = [...L, ...R].sort((a, b) => a[0] - b[0] || a[1] - b[1]),
-          half = p => {
-            const h = [];
-            for (const v of p) {
-              while (h.length > 1 && cr(h[h.length - 2], h[h.length - 1], v) <= 0) h.pop();
-              h.push(v);
-            }
-            h.pop();
-            return h;
-          },
-          hull = [...half(pts), ...half([...pts].reverse())];
-        const c = mk(W, H),
-          g = c.getContext('2d');
-        g.beginPath();
-        for (const v of hull) g.lineTo(v[0] + 0.5, v[1] + 0.5);
-        g.fill();
-        const d = g.getImageData(0, 0, W, H).data;
-        for (let y = ext.yr; y < H; y++)
-          for (let x = 0; x < W; x++) {
-            const i = y * W + x;
-            if (d[i * 4 + 3] > 128 && lab[i] !== k && near(lab[i])) {
-              m[i] = 1;
-              q[i] = own;
-            }
-          }
-        const w = m.slice();
-        for (let y = ext.yr; y < H - 5; y++)
-          for (let x = 5; x < W - 5; x++) {
-            const i = y * W + x;
-            if (!w[i]) continue;
-            let edge = false;
-            for (let z = 1; z < SHAPE.outline && !edge; z++)
-              for (const o of [-z, z, -z * W, z * W])
-                if (!w[i + o] && (near(lab[i + o]) || near(lab[i + 2 * o]))) edge = true;
-            if (edge) q[i] = dk;
-          }
-        // 奥の足の太さは、手前の足より少し細い程度にそろえる。足りない分は、手前の足に隠れている側へ広げる
-        if (isFar(k)) {
-          const widths = rows => rows.map(v => v.right - v.left + 1),
-            wn = widths(rowSpans(nearOf(k), ext.yr)),
-            wf = widths(rows),
-            need = Math.round(median(wn) * SHAPE.farWidth - median(wf)),
-            hid = s =>
-              (s < 0 ? L : R).filter(([x, y]) => {
-                for (let z = 1; z < 9; z++) if (near(lab[y * W + x + s * z])) return true;
-              }).length / L.length,
-            hl = hid(-1),
-            hr = hid(1),
-            sd = hl >= hr ? -1 : 1;
-          if (need > 2 && Math.max(hl, hr) > 0.4) {
-            const inn = sd < 0 ? L : R,
-              out = sd < 0 ? R : L,
-              E0 = median(inn.map(v => v[0])),
-              oM = sd < 0 ? Math.max(...out.map(v => v[0])) : Math.min(...out.map(v => v[0])),
-              add = new Uint8Array(N);
-            const last = L[L.length - 1][1],
-              row = new Map(out.map(v => [v[1], v[0]])),
-              half = (E0 + oM) / 2;
-            for (let y = Math.max(1, ext.y0); y <= last; y++) {
-              const low = y >= ext.yr,
-                dx = low ? 0 : ext.ax(y) - ext.ax(ext.yr),
-                o = low ? row.get(y) : null,
-                c = o != null && y > last - (last - ext.yr) * 0.45 ? Math.abs(oM - o) : 0,
-                t = Math.round(E0 + sd * need - sd * c + dx),
-                z = Math.round(half + dx);
-              for (let x = t; sd < 0 ? x <= z : x >= z; x -= sd) {
-                const i = y * W + x;
-                if (x < 1 || x > W - 2) continue;
-                if (!m[i]) {
-                  m[i] = 1;
-                  add[i] = 1;
-                  q[i] = own;
-                } else if (q[i] === dk && y < last - 5) {
-                  q[i] = own;
-                  add[i] = 1;
-                }
-              }
-            }
-            const f = m.slice();
-            for (let i = W * 5; i < N - W * 5; i++)
-              if (add[i])
-                for (let z = 1; z < SHAPE.outline; z++)
-                  if (!f[i + sd * z] || !f[i + z * W]) {
-                    q[i] = dk;
-                    break;
-                  }
-          }
-        }
-      }
-    }
-    const inLeg = i => {
-      const e = legExt[k];
-      if (!e) return true;
-      const y = (i / W) | 0,
-        d = (i % W) - e.ax(y);
-      return d >= -e.lo(y) && d <= e.hi(y);
-    };
-    const front = k === FRONT_NEAR || k === HIND_NEAR || !!ext;
-    // つなぎ目を少し重ねる
-    if (k !== BODY)
-      for (let t = 0; t < SHAPE.overlap; t++) {
-        const a = m.slice();
-        for (let i = W; i < N - W; i++)
-          if (
-            !a[i] &&
-            ((lab[i] === BODY && !(front && J[k].cy)) ||
-              (t < SHAPE.lineOverlap && !ext && ink[i] && k > TAIL && isLeg(lab[i]) && inLeg(i))) &&
-            touches(a, i)
-          )
-            m[i] = 1;
-      }
-    // 離れた小さな切れ端は描かない
-    if (k !== HEAD)
-      eachIsland(
-        i => m[i],
-        c => {
-          if (c.length < SHAPE.scrap) for (const p of c) m[p] = 0;
-        },
-      );
-    const paths = [];
-    for (let c = 0; c < palette.length; c++) {
-      const z = new Uint8Array(N);
-      let n = 0;
-      for (let i = 0; i < N; i++)
-        if (m[i] && q[i] === c) {
-          z[i] = 1;
-          n++;
-        }
-      if (n > SHAPE.minFill) {
-        const l = trace(z);
-        if (l.length) paths.push({ c, l });
-      }
-    }
-    parts.push({ k, paths });
+    if (k !== BODY) overlapJoint(shape, ext);
+    if (k !== HEAD) dropScraps(m);
+    parts.push({ k, paths: pathsOf(shape) });
   }
 }
