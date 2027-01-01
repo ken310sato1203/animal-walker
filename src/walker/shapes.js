@@ -128,10 +128,13 @@ function outlineShift(k, ext, s, edge) {
     if (n <= EDGE.maxLine) lines.push(n);
   }
   if (!at.size) return { shift: () => 0, line: 0 };
-  // つけ根の角の丸みに引っぱられないように、見えている上の端の近くをならして使う
-  const nearTop = [];
-  for (let y = top; y <= top + EDGE.slopeSpan; y++) if (at.has(y)) nearTop.push(at.get(y));
-  const above = median(nearTop) - edge(top);
+  // つけ根の角の丸みに引っぱられないように、見えている上の端の近くをならして使う。
+  // 上ほど外へ広がる足では、ならした分だけ内側にずれるので、傾きに合わせて戻す
+  const span = EDGE.slopeSpan,
+    near = y => median(Array.from({ length: span + 1 }, (_, q) => at.get(y + q)).filter(x => x !== undefined)),
+    x0 = near(top),
+    wider = clamp(((x0 - (near(top + span) || x0)) * s) / span, 0, 0.5) * s,
+    above = Math.round(x0 + (wider * span) / 2) - edge(top);
   return { shift: y => (y < top ? above : (at.get(y) ?? edge(y)) - edge(y)), line: median(lines) || 0 };
 }
 // 胴体の裏に隠れた太もも：足の断面を、そのままつけ根まで延ばす
@@ -216,7 +219,10 @@ function completeHiddenLeg(shape, ext) {
 function fillHiddenPart({ m, q }, ext, { left, right, fill, isOther }) {
   const g = mk(W, H).getContext('2d');
   g.beginPath();
-  for (const v of hullOf([...left, ...right])) g.lineTo(v[0] + 0.5, v[1] + 0.5);
+  // つけ根との境目でも、手前の足に隠れた側がくびれないように、つけ根の下の端まで入れる
+  const root = [];
+  for (let x = 1, y = ext.yr - 1; x < W - 1; x++) if (m[y * W + x]) root.push([x, y]);
+  for (const v of hullOf([...left, ...right, ...root.slice(0, 1), ...root.slice(-1)])) g.lineTo(v[0] + 0.5, v[1] + 0.5);
   g.fill();
   const inside = g.getImageData(0, 0, W, H).data;
   for (let i = ext.yr * W; i < W * H; i++)
@@ -288,8 +294,8 @@ function thickenFarLeg({ k, m, q }, ext, { rows, left, right, fill, dark, isOthe
           break;
         }
 }
-// 足の地の色から、輪郭の線のふつうの太さまでの範囲を調べる関数を作る。線の太さは、背景に接する所で測る
-function withinLine(m) {
+// 足の地の色から、輪郭の線のふつうの太さまでの範囲を調べる関数を作る。線の太さは、背景に接する所で測る。slack は、太さに足すゆとり
+function withinLine(m, slack = 0) {
   const R = EDGE.maxLine,
     fill = m.map((v, i) => (v && !ink[i] ? 1 : 0)),
     distanceTo = i => {
@@ -300,7 +306,7 @@ function withinLine(m) {
     edge = [];
   for (let i = 0; i < W * H; i++) if (m[i] && ink[i] && around(i).some(j => j >= 0 && !mask[j])) edge.push(distanceTo(i));
   const line = median(edge.filter(d => d <= R));
-  return i => !(line > 0) || distanceTo(i) <= line;
+  return i => !(line > 0) || distanceTo(i) <= line + slack;
 }
 // つなぎ目を、となりのパーツに少し重ねる
 function overlapJoint({ k, m }, ext) {
@@ -315,11 +321,21 @@ function overlapJoint({ k, m }, ext) {
       d = (i % W) - e.ax(y);
     return d >= -e.lo(y) && d <= e.hi(y);
   };
+  // 胴体の輪郭に重ねるときは、隠れた部分の端より外へは広げない（足が前へ出たときに、出っぱって見えないように）
+  const before = onOutline ? m.slice() : null,
+    isBehind = i => {
+      const y = ((i / W) | 0) * W,
+        x = i % W;
+      let [l, r] = [0, W - 1];
+      while (l < W && !before[y + l]) l++;
+      while (r > l && !before[y + r]) r--;
+      return x >= l - 1 && x <= r + 1;
+    };
   for (let t = 0; t < SHAPE.overlap; t++)
     widen(
       m,
       i => (onBody && lab[i] === BODY) ||
-        (onOutline && t < SHAPE.lineOverlap && outline[i] && lab[i] === BODY) || (onLine && t < SHAPE.lineOverlap && ink[i] && isLeg(lab[i]) && inLeg(i) && isLine(i)),
+        (onOutline && t < SHAPE.lineOverlap && outline[i] && lab[i] === BODY && isBehind(i)) || (onLine && t < SHAPE.lineOverlap && ink[i] && isLeg(lab[i]) && inLeg(i) && isLine(i)),
     );
 }
 // 離れた小さな切れ端を消す

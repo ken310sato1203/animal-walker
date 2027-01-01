@@ -67,10 +67,26 @@ async function openPage(browser, html) {
   return page;
 }
 
+// これから取り込む絵を、左右反転してから渡すようにする。向きによって判定が変わっていないかを調べるため
+function flipPictures() {
+  const load = walker.load;
+  walker.load = (image, w, h, ...rest) => {
+    const c = document.createElement('canvas');
+    c.width = image.width || w;
+    c.height = image.height || h;
+    const g = c.getContext('2d');
+    g.translate(c.width, 0);
+    g.scale(-1, 1);
+    g.drawImage(image, 0, 0, c.width, c.height);
+    return load(c, w, h, ...rest);
+  };
+}
+
 // 1つの見本を1つの歩き方で歩かせ、{ 名前, コマごとのSVG, 見つかったくずれ } を返す
-async function examine(browser, html, { animal, index, gait, gaitId }) {
+async function examine(browser, html, { animal, index, flip, gait, gaitId }) {
   const page = await openPage(browser, html);
   try {
+    if (flip) await page.evaluate(flipPictures);
     const r = await page.evaluate(([index, gaitId]) => {
       document.querySelectorAll('.sm')[index].click();
       document.querySelector(`#gaits [data-g="${gaitId}"]`).click();
@@ -91,7 +107,7 @@ async function examine(browser, html, { animal, index, gait, gaitId }) {
   }
 }
 
-// 見本と歩き方の組み合わせ。どちらも、ページのボタンから読むので、足せば自動で対象になる
+// 見本と、絵の向きと、歩き方の組み合わせ。見本と歩き方はページのボタンから読むので、足せば自動で対象になる
 async function listJobs(browser, html) {
   const page = await openPage(browser, html);
   const { animals, gaits } = await page.evaluate(() => ({
@@ -100,7 +116,8 @@ async function listJobs(browser, html) {
   }));
   await page.close();
   if (!animals.length || !gaits.length) throw new Error('見本か歩き方が見つかりません');
-  return animals.flatMap((animal, index) => gaits.map(gait => ({ animal, index, ...gait })));
+  return animals.flatMap((name, index) =>
+    [false, true].flatMap(flip => gaits.map(gait => ({ animal: name + (flip ? '（左右反転）' : ''), index, flip, ...gait }))));
 }
 
 async function examineAll(browser, html) {
