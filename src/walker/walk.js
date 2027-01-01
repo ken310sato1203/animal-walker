@@ -1,36 +1,4 @@
 /* ---- 歩行 ---- */
-// 歩き方。off は、足ごとの動き始めのずれ（1で、全部の足がひとめぐりする分）
-//   firm: ひざを曲げる代わりに、足を縮める度合い　duty: 足が地面についている割合　bob: 体の上下　fr: ひとめぐりのあいだに体が上下する回数
-//   pitch: 体の傾き　nod: 頭の振り
-const GAITS = {
-  walk: {
-    firm: 0.4,
-    duty: 0.65,
-    off: { [HIND_NEAR]: 0, [FRONT_NEAR]: 0.75, [HIND_FAR]: 0.5, [FRONT_FAR]: 0.25 },
-    bob: 0.025,
-    fr: 2,
-    pitch: 0.012,
-    nod: 0.05,
-  },
-  trot: {
-    firm: 0.35,
-    duty: 0.5,
-    off: { [HIND_NEAR]: 0, [FRONT_FAR]: 0, [HIND_FAR]: 0.5, [FRONT_NEAR]: 0.5 },
-    bob: 0.06,
-    fr: 2,
-    pitch: 0,
-    nod: 0.03,
-  },
-  run: {
-    firm: 0.7,
-    duty: 0.36,
-    off: { [HIND_NEAR]: 0, [HIND_FAR]: 0.1, [FRONT_NEAR]: 0.5, [FRONT_FAR]: 0.6 },
-    bob: 0.08,
-    fr: 1,
-    pitch: 0.06,
-    nod: 0.06,
-  },
-};
 const smooth = (a, b, x) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a || 1)));
   return t * t * (3 - 2 * t);
@@ -189,7 +157,7 @@ function swingPart(o, e, angle, body) {
 }
 // 時刻 t (0〜1) の姿勢。fn(k) は、パーツ k の点を動かす関数を返す
 function pose(t) {
-  const g = GAITS[cfg.gait],
+  const g = makeWalker.GAITS[cfg.gait],
     d = dirOf(),
     size = motionSize(),
     body = swayBody(t, g, d, size);

@@ -10,14 +10,17 @@ document.addEventListener('input', e => {
   if (e.target.type === 'range') outs();
   if (['stride', 'lift', 'bob', 'tailA', 'boil', 'n', 'size'].includes(e.target.id)) render();
 });
+for (const [g, { label }] of Object.entries(GAITS)) {
+  const b = document.createElement('button');
+  b.dataset.g = g;
+  b.textContent = label;
+  $('gaits').append(b);
+}
+// 歩き方を選ぶ。keep なら、歩幅などの欄は今の値のままにする
 const setGait = (g, keep) => {
   gait = g;
   document.querySelectorAll('#gaits button').forEach(b => b.setAttribute('aria-pressed', b.dataset.g === g));
-  if (!keep) {
-    $('stride').value = { walk: 65, trot: 80, run: 92 }[g];
-    $('lift').value = { walk: 20, trot: 26, run: 28 }[g];
-    $('fps').value = { walk: 10, trot: 12, run: 14 }[g];
-  }
+  if (!keep) for (const [id, v] of Object.entries(GAITS[g].start)) $(id).value = v;
   outs();
 };
 $('gaits').onclick = e => {

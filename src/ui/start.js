@@ -3,8 +3,8 @@ const KEEP = ['stride', 'lift', 'bob', 'tailA', 'boil', 'n', 'fps', 'size', 'nam
 function start(s) {
   if (matchMedia('(prefers-reduced-motion:reduce)').matches) setPlay(false);
   chips();
+  setGait(gait);
   sample(0);
-  outs();
   if (s && s.img) {
     const im = new Image();
     im.onload = () => {

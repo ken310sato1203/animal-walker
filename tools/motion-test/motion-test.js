@@ -19,7 +19,6 @@ const ROOT = path.resolve(__dirname, '../..');
 const PAGE = path.join(ROOT, 'dobutsu-walk-maker.html');
 const MEASURE = fs.readFileSync(path.join(__dirname, 'measure.js'), 'utf8');
 const HOME = 'http://motion.test/';
-const GAITS = { walk: '歩く', trot: '小走り', run: '走る' };
 // WSLには日本語の文字がないことが多いので、あればWindowsのものを画像に使う
 const FONT = '/mnt/c/Windows/Fonts/BIZ-UDGothicR.ttc';
 const CHECKS = ['足の離れ', '線の切れ端', 'おなかの線のずれ'];
@@ -66,12 +65,12 @@ async function openPage(browser, html) {
 }
 
 // 1つの見本を1つの歩き方で歩かせ、{ 名前, コマごとのSVG, 見つかったくずれ } を返す
-async function examine(browser, html, { animal, index, gait }) {
+async function examine(browser, html, { animal, index, gait, gaitId }) {
   const page = await openPage(browser, html);
   try {
-    const r = await page.evaluate(([index, gait]) => {
+    const r = await page.evaluate(([index, gaitId]) => {
       document.querySelectorAll('.sm')[index].click();
-      document.querySelector(`#gaits [data-g="${gait}"]`).click();
+      document.querySelector(`#gaits [data-g="${gaitId}"]`).click();
       const size = document.getElementById('size');
       size.value = size.max; // 細かい所まで見えるように、いちばん大きくする
       walker.render();
@@ -79,26 +78,26 @@ async function examine(browser, html, { animal, index, gait }) {
         frames: [...walker.frames],
         found: walker.frames.flatMap((svg, i) => measureFrame(walker, svg).map(f => ({ ...f, frame: i + 1 }))),
       };
-    }, [index, gait]);
+    }, [index, gaitId]);
     if (!r.frames.length) throw new Error('コマがありません');
     return { animal, gait, ...r };
   } catch (e) {
-    throw new Error(`${animal}・${GAITS[gait] || gait}: ${e.message}`);
+    throw new Error(`${animal}・${gait}: ${e.message}`);
   } finally {
     await page.close();
   }
 }
 
-// 見本と歩き方の組み合わせ。見本は、ページのボタンから読むので、足せば自動で対象になる
+// 見本と歩き方の組み合わせ。どちらも、ページのボタンから読むので、足せば自動で対象になる
 async function listJobs(browser, html) {
   const page = await openPage(browser, html);
   const { animals, gaits } = await page.evaluate(() => ({
     animals: [...document.querySelectorAll('.sm')].map(b => b.textContent),
-    gaits: [...document.querySelectorAll('#gaits [data-g]')].map(b => b.dataset.g),
+    gaits: [...document.querySelectorAll('#gaits [data-g]')].map(b => ({ gait: b.textContent, gaitId: b.dataset.g })),
   }));
   await page.close();
   if (!animals.length || !gaits.length) throw new Error('見本か歩き方が見つかりません');
-  return animals.flatMap((animal, index) => gaits.map(gait => ({ animal, index, gait })));
+  return animals.flatMap((animal, index) => gaits.map(gait => ({ animal, index, ...gait })));
 }
 
 async function examineAll(browser, html) {
@@ -144,7 +143,7 @@ async function drawPicture(browser, items, file) {
       inner = f.svg.replace(/^<svg[^>]*>|<\/svg>$/g, '');
     const view = (x, y, vw, vh, r) =>
       `<svg viewBox="${x} ${y} ${vw} ${vh}">${inner}<circle cx="${f.x}" cy="${f.y}" r="${r}" fill="none" stroke="#e0002d" stroke-width="${vw / 110}"/></svg>`;
-    return `<div class="card"><p><b>${i + 1}</b> ${f.animal}・${GAITS[f.gait] || f.gait}・${f.frame}コマ目<br>${f.what}（${f.size}）</p><div>${view(0, 0, w, h, 22)}${view(f.x - 32, f.y - 32, 64, 64, 15)}</div></div>`;
+    return `<div class="card"><p><b>${i + 1}</b> ${f.animal}・${f.gait}・${f.frame}コマ目<br>${f.what}（${f.size}）</p><div>${view(0, 0, w, h, 22)}${view(f.x - 32, f.y - 32, 64, 64, 15)}</div></div>`;
   };
   if (fs.existsSync(FONT)) await page.route(HOME + 'font', r => r.fulfill({ path: FONT, headers: { 'access-control-allow-origin': '*' } }));
   await page.setContent(`<style>
@@ -160,7 +159,7 @@ async function drawPicture(browser, items, file) {
 
 function report(results, items) {
   for (const { animal, gait, frames } of results) {
-    console.log(`\n${animal}・${GAITS[gait] || gait}（${frames.length}コマ）`);
+    console.log(`\n${animal}・${gait}（${frames.length}コマ）`);
     for (const check of CHECKS) {
       const mine = items.filter(f => f.animal === animal && f.gait === gait && f.check === check);
       console.log(`  ${mine.some(f => f.bad) ? '✗' : '✓'} ${check}`);
