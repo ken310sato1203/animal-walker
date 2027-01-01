@@ -161,7 +161,7 @@ function setFarCut(c, k, j, lh) {
       lq = 0;
     for (let q = m; q >= 0 && q < f.length; q += s) {
       if (f[q] < 0) continue;
-      if (last >= 0 && f[q] - last > 5 * Math.abs(q - lq)) f[q] = -1;
+      if (last >= 0 && f[q] - last > (Math.abs(q - lq) > 1 ? 3 : 5)) f[q] = -1;
       else {
         last = f[q];
         lq = q;
@@ -171,11 +171,14 @@ function setFarCut(c, k, j, lh) {
   const seen = f.filter(v => v >= 0),
     found = seen.length > f.length * 0.3;
   const near = i => {
-    for (let q = 0; q < f.length; q++) {
-      if (f[i - q] >= 0) return f[i - q];
-      if (f[i + q] >= 0) return f[i + q];
-    }
-    return median(seen);
+    let a = i,
+      b = i;
+    while (a >= 0 && !(f[a] >= 0)) a--;
+    while (b < f.length && !(f[b] >= 0)) b++;
+    if (a < 0 && b >= f.length) return median(seen);
+    if (a < 0 || b >= f.length) return f[a < 0 ? b : a];
+    // 抜けた所は、両側をまっすぐつなぐ
+    return a === b ? f[a] : Math.round(f[a] + ((f[b] - f[a]) * (i - a)) / (b - a));
   };
   // 端の外側は、線の傾きのまま少し延ばす
   const beyond = (i, s) => {
@@ -498,6 +501,29 @@ function trimFarRoot(j, k, c) {
     }
   }
 }
+// 足の輪郭の線の外側に、となりの足の地の色が細く残っていれば、となりの足に戻す
+function dropSlivers(legs) {
+  for (const k of legs)
+    eachIsland(
+      i => lab[i] === k && !ink[i] && ov[i] === NONE,
+      c => {
+        if (c.length >= SHAPE.scrap) return;
+        const next = {};
+        for (const i of c) for (const j of around(i)) if (j >= 0 && !ink[j] && isLeg(lab[j]) && lab[j] !== k) next[lab[j]] = (next[lab[j]] || 0) + 1;
+        const o = topKey(next);
+        if (o) for (const i of c) lab[i] = +o;
+      },
+    );
+}
+// 手前と奥の足の線が1つに重なった所は、手前の足の線の太さを超えた分を、奥の足に戻す
+function splitSharedLine(k) {
+  const far = k + 1,
+    isOwn = withinLine(lab.map(v => (v === k ? 1 : 0)), 0.5),
+    extra = i => lab[i] === k && outline[i] && ov[i] === NONE && !isOwn(i),
+    starts = [];
+  for (let i = 0; i < W * H; i++) if (lab[i] === k && outline[i] && around(i).some(j => j >= 0 && lab[j] === far) && extra(i)) starts.push(i);
+  for (const i of spread(starts, extra).flat()) lab[i] = far;
+}
 // 手前の足の後ろに描き足す胴体を決める。under は種類 (UNDER_…)、underColor は色、keep は絵の端でも残すかどうか
 function markUnder(L, cuts) {
   const N = W * H,
@@ -596,6 +622,8 @@ function segment() {
   each(false, fillBelowBelly);
   each(false, takeThighLine);
   each(true, trimFarRoot);
+  dropSlivers(L);
+  each(false, (j, k) => splitSharedLine(k));
   markUnder(L, cuts);
   applyPaint();
 }

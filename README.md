@@ -70,7 +70,7 @@ node tools/compare-svg/compare-svg.js
 
 ## 動きを変えたときの確認
 
-見本の動物をすべての歩き方で歩かせ、全コマを調べます。自動では実行しません。動きを変えたときに、実行するかどうかを決めてから使います。Node.jsとPlaywright(Chromium)が必要です。
+見本の動物を、そのままの向きと左右反転した向きの両方で、すべての歩き方で歩かせ、全コマを調べます。自動では実行しません。動きを変えたときに、実行するかどうかを決めてから使います。Node.jsとPlaywright(Chromium)が必要です。
 
 ```
 node tools/build.js
