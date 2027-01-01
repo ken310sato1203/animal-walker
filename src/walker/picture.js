@@ -112,6 +112,7 @@ function makeMask() {
 let ink,
   inkStrong,
   inkDark,
+  outline, // ink のうち、輪郭の色のすぐ近くだけ。細い色の帯は、まわりより暗いだけで ink に入ることがある
   under,
   underColor,
   keep,
@@ -167,5 +168,13 @@ function findInk() {
       op = erode(inv, INK.thickAround);
     inkDark = new Uint8Array(N);
     for (let i = 0; i < N; i++) if (D[i] && op[i]) ink[i] = inkStrong[i] = inkDark[i] = 1;
+  }
+  outline = ink;
+  if (inkDark) {
+    const away = erode(
+      inkDark.map(v => (v ? 0 : 1)),
+      INK.blur,
+    );
+    outline = ink.map((v, i) => (v && !away[i] ? 1 : 0));
   }
 }

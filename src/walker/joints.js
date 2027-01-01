@@ -257,11 +257,24 @@ function findNeck(head, mid) {
     want = Math.min(head.w * NECK_AT.fromHead, D * NECK_AT.maxWay);
   let nr = want,
     nb = D * 0.6;
+  // 目や口のような小さな線は、首の線とみなさない
+  const dark = inkDark || inkStrong,
+    line = new Uint8Array(W * H);
+  eachIsland(
+    i => dark[i],
+    c => {
+      const xs = c.map(i => i % W),
+        x0 = xs.reduce((a, b) => Math.min(a, b)),
+        x1 = xs.reduce((a, b) => Math.max(a, b)),
+        high = ((c.reduce((a, b) => Math.max(a, b)) / W) | 0) - ((c.reduce((a, b) => Math.min(a, b)) / W) | 0);
+      if (Math.max(x1 - x0, high) > head.w * NECK_AT.minLine) for (const i of c) line[i] = 1;
+    },
+  );
   for (let q = want * NECK_AT.searchFrom; q < D * NECK_AT.searchTo; q++) {
     const X = Math.round(hx + ((mid.x - hx) * q) / D),
       Y = Math.round(hy + ((mid.y - hy) * q) / D);
     if (X < 0 || Y < 0 || X >= W || Y >= H) break;
-    if ((inkDark || inkStrong)[Y * W + X] && Math.abs(q - want) < nb) {
+    if (line[Y * W + X] && Math.abs(q - want) < nb) {
       nb = Math.abs(q - want);
       nr = q;
     }
