@@ -13,42 +13,49 @@ function lineAt(x, cy, lh, dn = lh * 0.3) {
   x = Math.round(x);
   if (x < 0 || x >= W) return null;
   for (let y = Math.round(cy + dn); y > cy - lh * 0.45; y--)
-    if (ink[y * W + x]) {
+    if (outline[y * W + x]) {
       let t = y;
-      while (t > 0 && ink[t * W + x]) t--;
+      while (t > 0 && outline[t * W + x]) t--;
       return y - t <= EDGE.maxLine && t > 3 && mask[(t - 3) * W + x] ? { y, t: y - t } : null;
     }
   return null;
 }
-// 列 x を足の中から上へたどり、足が終わる高さ（線の下端、または色の変わり目）を返す
+// 列 x を足の中から上へたどり、足が終わる高さを返す。線の下端か、色の変わり目 (bare)。
+// おなかの線より下の色の変わり目は、くつ下のような足の中の模様かもしれないので、その上に線があれば線を優先する
 function legEnd(x, cy, lh, up) {
   if (x < 0 || x >= W) return null;
   let y = Math.round(cy + lh * 0.42);
   const col = {};
   for (let q = 0; q < lh * 0.3; q++) {
     const i = ((y + q) | 0) * W + x;
-    if (i < W * H && mask[i] && !ink[i]) col[colorAt[i]] = (col[colorAt[i]] || 0) + 1;
+    if (i < W * H && mask[i] && !outline[i]) col[colorAt[i]] = (col[colorAt[i]] || 0) + 1;
   }
   const own = topKey(col);
   if (!own) return null;
+  let change = null;
   for (; y > Math.max(4, cy - lh * up); y--) {
     const i = y * W + x;
     if (!mask[i]) continue;
-    if (ink[i]) {
+    // 足の中で色が変わったあとは、細い色の帯を線とまちがえないように、輪郭の色の線だけを見る
+    const line = change || y > cy ? outline : ink;
+    if (line[i]) {
       let t = y;
-      while (t > 4 && ink[t * W + x]) t--;
+      while (t > 4 && line[t * W + x]) t--;
       const a = (t - 3) * W + x;
-      if (y - t > EDGE.maxLine || !mask[a]) return null;
+      if (y - t > EDGE.maxLine || !mask[a]) return change;
       return { y, color: colorDist(colorAt[a], own) > EDGE.colorDiff };
     }
     if (
+      !change &&
       colorDist(colorAt[i], own) > EDGE.colorDiff &&
       mask[i - 3 * W] &&
       colorDist(colorAt[i - 3 * W], own) > EDGE.colorDiff
-    )
-      return { y, color: true, bare: true };
+    ) {
+      if (y <= cy) return { y, color: true, bare: true };
+      change = { y, color: false, bare: true };
+    }
   }
-  return null;
+  return change;
 }
 // 手前の足でも、上に線があって胴体と色がちがえば、胴体の裏から出ている足とみなす
 function isCapped(j) {
@@ -88,11 +95,27 @@ function setBellyBand(c, j, lh) {
   const { cy } = c,
     ax = legAxisX(j, cy);
   const find = s => {
-    const v = [];
+    const v = [],
+      side = s < 0 ? c.lo : c.hi,
+      at = q => {
+        const x = ax + s * (side + q),
+          l = lineAt(x, cy, lh, Math.max(8, lh * 0.12));
+        return l && mask[(l.y - l.t - 2) * W + Math.round(x)] ? l : null;
+      };
+    // 足のすぐ横が太ももの斜めの線なら、それがおなかの線に届く所 (skip) から先を見る
+    let skip = 0;
+    for (let q = 4; q < lh && skip === q - 4; q++) {
+      const a = at(q),
+        b = at(q + 6);
+      if (a && b && a.y - b.y >= 6 * EDGE.thighSlope) skip++;
+    }
+    if (skip < 6) skip = 0;
+    else skip += 4;
+    if (s < 0) c.skipL = skip;
+    else c.skipR = skip;
     for (let q = 4; q < 20; q++) {
-      const x = ax + s * ((s < 0 ? c.lo : c.hi) + q),
-        l = lineAt(x, cy, lh, Math.max(8, lh * 0.12));
-      if (l && mask[(l.y - l.t - 2) * W + Math.round(x)]) v.push(l);
+      const l = at(skip + q);
+      if (l) v.push(l);
     }
     return v.length > 2 ? { y: median(v.map(l => l.y)), t: median(v.map(l => l.t)) } : null;
   };
@@ -147,7 +170,21 @@ function setFarCut(c, k, j, lh) {
     }
     return median(seen);
   };
-  c.cut = x => (found ? near(Math.max(0, Math.min(f.length - 1, x - a))) + 1 : cy);
+  // 端の外側は、線の傾きのまま少し延ばす
+  const beyond = (i, s) => {
+    const inner = near(i + s * EDGE.slopeSpan),
+      rise = (near(i) - inner) / EDGE.slopeSpan;
+    return o => near(i) + clamp(Math.round(rise * o), -EDGE.extend, EDGE.extend);
+  };
+  const first = f.findIndex(v => v >= 0),
+    last = f.length - 1 - [...f].reverse().findIndex(v => v >= 0),
+    left = beyond(first, 1),
+    right = beyond(last, -1);
+  c.cut = x => {
+    if (!found) return cy;
+    const i = x - a;
+    return (i < first ? left(first - i) : i > last ? right(i - last) : near(i)) + 1;
+  };
   for (const x of bare) seams.push([x, c.cut(x) - 1]);
   // 足の断面を、そのままつけ根まで延ばすための情報（胴体の裏に隠れる太もも）
   let yr = 0;
@@ -155,6 +192,7 @@ function setFarCut(c, k, j, lh) {
   yr = Math.min(Math.round(j.f.y - 2), yr + Math.round(lh * 0.12) + 3);
   farTop[k] = {
     yr,
+    cut: c.cut,
     lo: Math.round(c.L(yr) - 3),
     hi: Math.round(c.R(yr) - 3),
     y0: Math.round(j.h.y - (c.lo + c.hi) * 0.35),
@@ -317,17 +355,48 @@ function fillNearLeg(j, k, c) {
   for (let y = Math.max(0, Math.ceil(j.h.y)); y <= c.cy + lh * 0.4 && y < H; y++) {
     const ax = legAxisX(j, y);
     for (let x = Math.max(0, Math.ceil(ax - c.L(y))); x <= Math.min(W - 1, ax + c.R(y)); x++) take(y * W + x);
+    // おなかの線より上では、体の中にある足の輪郭の線を、太さの途中で切らない
+    for (const [from, s] of [
+      [Math.ceil(ax - c.L(y)) - 1, -1],
+      [Math.floor(ax + c.R(y)) + 1, 1],
+    ]) {
+      if (!mask[y * W + clamp(from + s * EDGE.legLine * 3, 0, W - 1)]) continue;
+      for (let q = 0; q < EDGE.legLine; q++) {
+        const x = from + s * q,
+          b = c.band(x);
+        if (x < 1 || x > W - 2 || y >= b.y - b.t - 2 || !outline[y * W + x] || lab[y * W + x - s] !== k) break;
+        take(y * W + x);
+      }
+    }
   }
+}
+// 手前の足：輪郭の線がつけ根の少し上まで続いていれば、線の端まで足に入れる（端だけが胴体に残って、ちぎれないように）
+function takeLineEnds(j, k, c) {
+  const top = Math.ceil(j.h.y),
+    ax = legAxisX(j, top),
+    reach = (j.f.y - c.cy) * EDGE.lineEnd,
+    starts = [];
+  for (let x = Math.max(1, Math.round(ax - c.L(top))); x <= Math.min(W - 2, ax + c.R(top)); x++)
+    if (outline[top * W + x] && lab[top * W + x] === k) starts.push(top * W + x);
+  const line = spread(starts, i => outline[i] && i < top * W && lab[i] === BODY && ov[i] === NONE).flat(),
+    end = line.reduce((a, i) => Math.min(a, i), top * W);
+  if (top - ((end / W) | 0) <= reach) for (const i of line) lab[i] = k;
 }
 // 手前の足：おなかの線より下に残った胴体を、足に入れる
 function fillBelowBelly(j, k, c) {
   const ax = legAxisX(j, c.cy),
     lh = j.f.y - c.cy;
-  for (let x = Math.max(1, Math.round(ax - c.lo - 14)); x < Math.min(W - 1, ax + c.hi + 14); x++)
-    for (let y = c.band(x).y + 3; y < c.cy + lh * 0.7; y++) {
+  for (let x = Math.max(1, Math.round(ax - c.lo - Math.max(14, c.skipL))); x < Math.min(W - 1, ax + c.hi + Math.max(14, c.skipR)); x++) {
+    // 太ももの斜めの線の上では、後ろにおなかの線を描き足せるように、線より少し上から足に入れる
+    const b = c.band(x),
+      thigh = (c.skipL && x < ax - c.lo) || (c.skipR && x > ax + c.hi),
+      toEnd = x < ax ? x - (ax - c.lo - c.skipL) : ax + c.hi + c.skipR - x, // 斜めの線の端までの距離
+      over = Math.round(clamp(toEnd - EDGE.thighOver, 0, EDGE.thighOver));
+    for (let y = thigh ? b.y - b.t - over : b.y + 3; y < c.cy + lh * 0.7; y++) {
       const i = y * W + x;
       if (lab[i] === BODY && ov[i] === NONE) lab[i] = k;
     }
+  }
 }
 // 奥の足：おなかの線の下に残った、輪郭の根元（出っぱり）を胴体から外す
 function trimFarRoot(j, k, c) {
@@ -361,7 +430,8 @@ function trimFarRoot(j, k, c) {
       const i = y * W + x;
       if (lab[i] === BODY && ov[i] === NONE && (ink[i] || y > lim + 3)) {
         const d = x - ax;
-        lab[i] = d >= -c.lo && d <= c.hi ? k : NONE;
+        // 足の幅のすぐ外は、足の輪郭の線
+        lab[i] = d >= -c.lo - EDGE.legLine && d <= c.hi + EDGE.legLine ? k : NONE;
       }
     }
   }
@@ -457,6 +527,7 @@ function segment() {
     for (const k of L) if (cuts[k] && cuts[k].far === far) f(J[k], k, cuts[k]);
   };
   each(false, fillNearLeg);
+  each(false, takeLineEnds);
   each(false, fillBelowBelly);
   each(true, trimFarRoot);
   markUnder(L, cuts);

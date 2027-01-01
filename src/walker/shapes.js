@@ -101,6 +101,18 @@ function extendThigh({ k, m, q }, ext) {
     const i = ext.yr * W + xr + o;
     row.push(xr + o >= 0 && xr + o < W && (lab[i] === k || (ink[i] && mask[i])) ? colorAt[i] : -1);
   }
+  // 足の途中で色が変わる絵では、断面ではなく、境目のすぐ下の色を使う
+  const dark = mostUsedColor(i => ink[i]);
+  for (let o = 0; o < row.length; o++) {
+    const x = xr + o - ext.lo;
+    if (row[o] < 0 || row[o] === dark) continue;
+    for (let y = Math.max(1, ext.cut(x) + 1); y < ext.yr; y++) {
+      const i = y * W + x;
+      if (lab[i] !== k || outline[i]) continue;
+      row[o] = colorAt[i];
+      break;
+    }
+  }
   // 断面の抜けは、となりの色で埋める
   const first = row.findIndex(v => v >= 0),
     last = row.length - 1 - [...row].reverse().findIndex(v => v >= 0);
@@ -227,7 +239,8 @@ function thickenFarLeg({ k, m, q }, ext, { rows, left, right, fill, dark, isOthe
 function overlapJoint({ k, m }, ext) {
   const e = legExt[k],
     onBody = !((k === FRONT_NEAR || k === HIND_NEAR || ext) && J[k].cy), // 胴体に重ねてよいか
-    onLine = !ext && isLeg(k); // となりの足の線に重ねてよいか
+    onLine = !ext && isLeg(k), // となりの足の線に重ねてよいか
+    onOutline = ext && isFar(k); // 胴体の輪郭の線に重ねてよいか（裏に隠れるので、足が動いても線がつながって見える）
   const inLeg = i => {
     if (!e) return true;
     const y = (i / W) | 0,
@@ -237,7 +250,8 @@ function overlapJoint({ k, m }, ext) {
   for (let t = 0; t < SHAPE.overlap; t++)
     widen(
       m,
-      i => (onBody && lab[i] === BODY) || (onLine && t < SHAPE.lineOverlap && ink[i] && isLeg(lab[i]) && inLeg(i)),
+      i => (onBody && lab[i] === BODY) ||
+        (onOutline && t < SHAPE.lineOverlap && outline[i] && lab[i] === BODY) || (onLine && t < SHAPE.lineOverlap && ink[i] && isLeg(lab[i]) && inLeg(i)),
     );
 }
 // 離れた小さな切れ端を消す
