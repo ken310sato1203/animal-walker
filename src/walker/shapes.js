@@ -70,6 +70,24 @@ function paintBehindThighs() {
       else if (under[i] < UNDER_HIP && underColor[i] < NO_COLOR) q[i] = underColor[i];
       else if (ink[i]) q[i] = fill;
     }
+  // 足の輪郭の線の後ろは、線の外側に見えている色を続けて塗る（足が動いて線がずれても、ちがう色がのぞかないように）
+  const seen = i => lab[i] === BODY && !under[i] && !ink[i],
+    hidden = i => under[i] && under[i] !== UNDER_LINE;
+  for (let y = 0; y < H; y++)
+    for (let x = SHAPE.behindLine; x < W - SHAPE.behindLine; x++)
+      for (const s of [-1, 1]) {
+        const i = y * W + x,
+          from = i + s * SHAPE.fringe;
+        if (!hidden(i) || !outline[i] || !seen(i + s) || !seen(from)) continue;
+        for (let n = 1 - SHAPE.fringe; n < SHAPE.behindLine; n++) {
+          const at = i - s * n;
+          if (n < 0 ? seen(at) : hidden(at)) q[at] = colorAt[from];
+        }
+      }
+  // 奥の足に接する線のふちに残った、足の色のにじみを、線の色にそろえる
+  for (let i = W * 4; i < W * (H - 3); i++)
+    if (lab[i] === BODY && !under[i] && [1, 2, 3].some(n => isFar(lab[i + n * W])) && [1, 2, 3, 4].some(n => colorAt[i - n * W] === dark))
+      q[i] = dark;
   for (const [x, y] of seams)
     for (let n = 0; n < 4; n++) {
       const i = (y - n) * W + x;
@@ -266,6 +284,21 @@ function dropScraps(m) {
 // 色ごとに輪郭をなぞる
 function pathsOf({ m, q }) {
   const paths = [];
+  // 形のふちの画素。色を下にのばすとき、外へはみ出さないように除く
+  const rim = m.map((v, i) => (v && around(i).some(j => j < 0 || !m[j]) ? 1 : 0));
+  // 3つ以上の色が集まる所。角が丸まって、色の間にすき間ができやすい
+  const meets = m.map((v, i) => {
+    if (!v || rim[i]) return 0;
+    let other = -1;
+    for (let a = -2; a < 3; a++)
+      for (let b = -2; b < 3; b++) {
+        const j = i + a * W + b;
+        if (!m[j] || q[j] === q[i] || q[j] === other) continue;
+        if (other >= 0) return 1;
+        other = q[j];
+      }
+    return 0;
+  });
   for (let c = 0; c < palette.length; c++) {
     const z = new Uint8Array(W * H);
     let n = 0;
@@ -275,6 +308,8 @@ function pathsOf({ m, q }) {
         n++;
       }
     if (n > SHAPE.minFill) {
+      // 色の集まる所では、あとから描く色の下へ少しのばして、すき間ができないようにする
+      for (let t = 0; t < SHAPE.under; t++) widen(z, i => meets[i] && q[i] > c);
       const l = trace(z);
       if (l.length) paths.push({ c, l });
     }

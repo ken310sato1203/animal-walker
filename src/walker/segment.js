@@ -91,7 +91,7 @@ function legSide(j, cy, lh, s) {
   return y => Math.max(j.w * 0.4, Math.min(j.w * 1.7, q0 + m * Math.max(cy, Math.min(cy + lh * 0.65, y)))) + 3;
 }
 // 手前の足に隠れたおなかの線を、左右の線をつないで胴体に描き足すための、線の位置 (c.band)
-function setBellyBand(c, j, lh) {
+function setBellyBand(c, k, j, lh) {
   const { cy } = c,
     ax = legAxisX(j, cy);
   const find = s => {
@@ -117,7 +117,9 @@ function setBellyBand(c, j, lh) {
       const l = at(skip + q);
       if (l) v.push(l);
     }
-    return v.length > 2 ? { y: median(v.map(l => l.y)), t: median(v.map(l => l.t)) } : null;
+    // 太ももの線の先では、つながる所（いちばん高い所）に合わせる
+    const ys = v.map(l => l.y);
+    return v.length > 2 ? { y: skip ? Math.min(...ys, ...[0, 1, 2, 3].map(q => at(skip + q)?.y ?? H)) : median(ys), t: median(v.map(l => l.t)) } : null;
   };
   const l = find(-1),
     r = find(1);
@@ -126,11 +128,16 @@ function setBellyBand(c, j, lh) {
   const a = l || r || { y: cy, t: 4 },
     b = r || l || { y: cy, t: 4 };
   for (const e of [a, b]) {
-    e.y = Math.min(Math.max(e.y, Math.round(cy - lh * 0.08)), Math.round(cy + Math.max(6, lh * 0.1)));
+    e.y = Math.min(Math.max(e.y, Math.round(cy - lh * (c.skipL || c.skipR ? 0.25 : 0.08))), Math.round(cy + Math.max(6, lh * 0.1)));
     e.t = Math.min(e.t, 9);
   }
+  if (c.skipL || c.skipR) {
+    const from = c.skipR ? ax + c.hi : ax - c.lo;
+    thighEnd[k] = { from, to: from + (c.skipR || -c.skipL), y: (c.skipR ? b : a).y, low: lh * EDGE.thighPin };
+  }
   c.band = x => {
-    const f = Math.max(0, Math.min(1, (x - ax + c.lo) / (c.lo + c.hi)));
+    // 左右の線の高さがちがうときは、足の中ほどで変える（足のすぐ横で、見えている線とずれないように）
+    const f = clamp(((x - ax + c.lo) / (c.lo + c.hi) - 0.35) / 0.3, 0, 1);
     return { y: Math.round(a.y + (b.y - a.y) * f), t: Math.max(2, Math.round(a.t + (b.t - a.t) * f)) };
   };
 }
@@ -214,7 +221,7 @@ function measureLeg(k) {
   c.hi = c.R(cy);
   legExt[k] = { lo: y => c.L(y) + 2, hi: y => c.R(y) + 2, ax: y => legAxisX(j, y) };
   if (far) setFarCut(c, k, j, lh);
-  else setBellyBand(c, j, lh);
+  else setBellyBand(c, k, j, lh);
   return c;
 }
 const unit = (a, b) => {
@@ -367,6 +374,11 @@ function fillNearLeg(j, k, c) {
         if (x < 1 || x > W - 2 || y >= b.y - b.t - 2 || !outline[y * W + x] || lab[y * W + x - s] !== k) break;
         take(y * W + x);
       }
+      // 輪郭の線の外側まで足に入っていれば、胴体に戻す（足と一緒に動いて、おなかの線を隠さないように）
+      let n = 0;
+      while (n < EDGE.legSlack && lab[y * W + from - s * (n + 1)] === k && !outline[y * W + from - s * (n + 1)]) n++;
+      if (n < EDGE.legSlack && outline[y * W + from - s * (n + 1)] && y <= c.band(from).y)
+        for (; n > 0; n--) if (ov[y * W + from - s * n] === NONE) lab[y * W + from - s * n] = BODY;
     }
   }
 }
@@ -396,6 +408,13 @@ function fillBelowBelly(j, k, c) {
       const i = y * W + x;
       if (lab[i] === BODY && ov[i] === NONE) lab[i] = k;
     }
+    // 太ももの線より下に見えている色は、奥の足のもの
+    const l = thigh && lineAt(x, c.cy, lh, Math.max(8, lh * 0.2));
+    if (l && !onlyTwoLegs())
+      for (let y = l.y + 1; y < l.y + lh * 0.2; y++) {
+        const i = y * W + x;
+        if (lab[i] === k && ov[i] === NONE && !outline[i]) lab[i] = k + 1;
+      }
   }
 }
 // 奥の足：おなかの線の下に残った、輪郭の根元（出っぱり）を胴体から外す
@@ -428,7 +447,7 @@ function trimFarRoot(j, k, c) {
     lim++;
     for (let y = lim + 1; y < c.cy + lh * 0.6; y++) {
       const i = y * W + x;
-      if (lab[i] === BODY && ov[i] === NONE && (ink[i] || y > lim + 3)) {
+      if (lab[i] === BODY && ov[i] === NONE && (ink[i] || y > lim + 3 || colorDist(colorAt[i], colorAt[(lim - 8) * W + x]) > EDGE.colorDiff)) {
         const d = x - ax;
         // 足の幅のすぐ外は、足の輪郭の線
         lab[i] = d >= -c.lo - EDGE.legLine && d <= c.hi + EDGE.legLine ? k : NONE;
@@ -514,6 +533,7 @@ function segment() {
   lab = new Uint8Array(W * H).fill(NONE);
   farTop = {};
   legExt = {};
+  thighEnd = {};
   seams = [];
   back = {};
   for (const k of L) {
