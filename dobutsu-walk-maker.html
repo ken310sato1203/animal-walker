@@ -164,18 +164,124 @@ details{border-top:2px solid var(--line);padding-top:8px}summary{cursor:pointer;
 
    cfg の legs（描いてある足の数）と tail（しっぽを動かすか）は、load と autoJoints が判定した結果に書き換わる。 */
 function makeWalker({ cfg, mk }) {
-  const ERASE = 9,
-    NONE = 255,
-    LEG = [3, 4, 5, 6];
+  // 体のパーツの番号。画面のパーツの一覧も、この順に並ぶ
+  const { BODY, HEAD, TAIL, FRONT_NEAR, FRONT_FAR, HIND_NEAR, HIND_FAR } = makeWalker.PART;
+  const LEG = [FRONT_NEAR, FRONT_FAR, HIND_NEAR, HIND_FAR];
+  const ERASE = 9; // 手で「消す」とぬった所
+  const NONE = 255; // どのパーツでもない所
+  const isLeg = k => k >= FRONT_NEAR && k <= HIND_FAR;
+  const isFront = k => k <= FRONT_FAR; // 足のうち、前足かどうか
+  const isFar = k => k === FRONT_FAR || k === HIND_FAR;
+  const nearOf = k => k - 1; // 奥の足と対になる、手前の足
+
+  /* ---- 判定の基準 ----
+     画素の数と書いたもののほかは、割合か、色の差 (0〜255) */
+  const PICK = {
+    margin: 5, // 絵のまわりに付ける余白（画素の数）
+    cropPad: 12, // 取り込み直すときに、動物のまわりに残す幅（画素の数）
+    cropBelow: 0.9, // 動物が絵のこの割合より小さければ、取り込み直す
+    solidAlpha: 128, // この濃さから上を、絵がある所とみなす
+    clearRatio: 0.03, // 透明な所がこれより少なければ、背景がぬられた絵とみなす
+    speck: 30, // これより小さなかたまりは、ゴミとして消す（画素の数）
+  };
+  const INK = {
+    radius: 8, // まわりと明るさを比べる範囲（画素の数）
+    diff: 22, // まわりよりこれだけ暗ければ、線
+    strongDiff: 60, // まわりよりこれだけ暗ければ、はっきりした線
+    darkPart: 0.1, // 線のうち、いちばん暗い側のこの割合の所を、輪郭の色の目安にする
+    darkRange: 16, // 目安の色から、この明るさの差までを輪郭の色とみなす
+    thick: 6, // まわりからこれだけ細らせても残る所は、線ではなく黒い模様（画素の数）
+    thickAround: 7, // 黒い模様のまわりで、線とみなさない幅（画素の数）
+  };
+  const LEGS = {
+    scanBottom: 0.97, // 足のあいだのすき間を探す高さの、下の端（体の高さに対して）
+    scanTop: 0.8, // 同じく、上の端
+    scanStep: 0.02,
+    minWidth: 0.015, // 足とみなす幅（絵の幅に対して）
+    gapLeft: 0.22, // すき間の中央が、絵の左の端からこれより離れていること
+    gapRight: 0.18, // 同じく、右の端からこれより離れていること
+    gapWider: 1.25, // 先に見つけたすき間の、この倍より広ければ乗りかえる
+    bellyPick: 0.04, // すき間の上端の、高いほうからこの割合の所を、おなかの目安にする
+    bellyBand: 0.22, // 目安から地面までの、この割合までをおなかの線とみなす
+    minHeight: 0.06, // 足の長さが体の高さのこれより短ければ、見つからなかったことにする
+    depth: 0.45, // おなかから足の長さのこの割合より下まで絵があれば、足のある列
+    missRun: 0.7, // 足のない列がこれだけ続いたら、足のかたまりは終わり（足の長さに対して）
+    splitFrom: 0.25, // 手前と奥の分け目を探す範囲（かたまりの幅に対して）
+    splitTo: 0.78,
+    splitScore: 0.6, // 分け目の線が、足の長さのこの割合より続いていれば分ける
+    stepDiff: 0.03, // 左右の足の下端の差がこれより大きければ、2本とみなす（体の高さに対して）
+    sole: 0.72, // 列ごとの下端を高い順に並べ、この割合の所を足裏とする
+    ankle: 0.16, // 足裏から足首までの高さ（足の長さに対して）
+    nearDiff: 0.012, // これだけ下まで伸びているほうを、手前の足とみなす（体の高さに対して）
+  };
+  const HIP = {
+    upLeg: 0.5, // つけ根をおなかより上げる高さの上限（足の長さに対して）
+    upBody: 0.35, // 同じ上限（胴体の厚みに対して）。低いほうに合わせる
+    upBodyFar: 0.6, // 奥の足のつけ根を上げる高さの上限（胴体の厚みに対して）
+  };
+  const HEAD_AT = {
+    rise: 0.09, // 背中よりこれだけ高ければ、頭の始まり（体の高さに対して）
+    minWidth: 0.12, // 頭とみなす幅（絵の幅に対して）
+    maxWidth: 0.88,
+    front: 0.66, // 高さで見つからないとき、この割合より前を頭とみなす
+  };
+  const NECK_AT = {
+    fromHead: 0.4, // 頭の中心からの距離の目安（頭の幅に対して）
+    maxWay: 0.75, // 距離の上限（頭から胴体の中ほどまでに対して）
+    searchFrom: 0.5, // 輪郭線を探し始める所（目安の距離に対して）
+    searchTo: 1.4, // 輪郭線を探し終える所（頭から胴体の中ほどまでに対して）
+  };
+  const TAIL_AT = {
+    maxArea: 0.12, // 線で囲まれた中がこれより広ければ、しっぽではない（絵全体の面積に対して）
+    stubArea: 0.4, // 長さの2乗に対する面積がこれより大きければ、丸くて短いしっぽ
+    widen: 1.9, // それまでの太さのこの倍より太くなる所を、つけ根とする
+    minLength: 0.05, // 振ってよいしっぽの長さ（絵の幅に対して）
+    maxLength: 0.6,
+    defaultLength: 0.12, // つけ根が見つからないときの長さ（絵の幅に対して）
+  };
+  const EDGE = {
+    colorDiff: 60, // 色の差がこれより大きければ、ちがうパーツの色とみなす
+    maxLine: 15, // これより太い線は、境目の線とみなさない（画素の数）
+  };
+  const GROW = {
+    lineCost: 240, // 色を広げるとき、線をまたぐ「遠さ」。となりの画素へは2、ななめは3
+    headBack: 1.5, // 頭を、首より後ろへ広げるときの「遠さ」の倍率
+    tailBack: 3, // しっぽを、つけ根より後ろへ広げるときの「遠さ」の倍率
+  };
+  const COLOR = {
+    flatDiff: 30, // となりとの色の差がこれより小さければ、色の変わり目ではない
+    edgeWeight: 0.08, // 色の変わり目の画素の重み（にじんだ色を選ばないように）
+    minDist: 500, // 選んだ色との差の2乗がこれより大きい色だけを、新しく加える
+    rounds: 6, // 選んだ色を、まわりの色の平均に寄せる回数
+    lineDiff: 48, // 輪郭の色との差がこれより小さければ、輪郭の色にそろえる
+    island: 14, // これより小さな色の島は、まわりの色に混ぜる（画素の数）
+  };
+  const SHAPE = {
+    overlap: 7, // つなぎ目を重ねる幅（画素の数）
+    lineOverlap: 4, // そのうち、となりの足の線に重ねる幅（画素の数）
+    scrap: 40, // これより小さな切れ端は描かない（画素の数）
+    minFill: 3, // 1つの色がこれ以下なら描かない（画素の数）
+    farWidth: 0.9, // 奥の足の太さの目安（手前の足に対して）
+    outline: 5, // 補った所に付ける輪郭の太さ（画素の数。これより1つ細い）
+  };
+  // 手前の足の後ろに描き足す胴体の種類
+  const UNDER_FILL = 1; // 胴体の地の色
+  const UNDER_LINE = 2; // おなかの線
+  const UNDER_HIP = 3; // つけ根の上のほう
+  const NO_COLOR = 255; // 描き足す色が見つからない
+
+  /* ---- 絵と判定の結果 ---- W×H の配列は、画素ごとの値 */
   let W = 0,
     H = 0,
-    picture,
-    src,
-    mask,
-    lab,
-    ov,
-    qi,
-    pal = [],
+    picture, // 取り込んだ絵のキャンバス
+    src, // 取り込んだ絵の色 (RGBA)
+    mask, // 動物がいる所は1、背景は0
+    lab, // どのパーツか
+    ov, // 手でぬり分けたパーツ。ぬっていない所は NONE
+    colorAt, // palette の何番目の色か
+    palette = [],
+    // 関節の位置。neck、head、tail（しっぽのつけ根）、tip（しっぽの先）と、足の番号ごとの
+    // { h: つけ根, k: ひざ, f: 足首, w: 太さの半分, cy: おなかの線の高さ }
     J = {},
     parts = [],
     frames = [],
@@ -189,18 +295,18 @@ function makeWalker({ cfg, mk }) {
     const s = Math.min(3, 470 / Math.max(w, h)),
       iw = Math.max(8, Math.round(w * s)),
       ih = Math.max(8, Math.round(h * s));
-    W = iw + 10;
-    H = ih + 10;
+    W = iw + PICK.margin * 2;
+    H = ih + PICK.margin * 2;
     const c = mk(W, H),
       g = c.getContext('2d', { willReadFrequently: true });
     g.imageSmoothingQuality = 'high';
     g.beginPath();
-    g.rect(5, 5, iw, ih);
+    g.rect(PICK.margin, PICK.margin, iw, ih);
     g.clip();
     g.drawImage(
       im,
-      5 - ox * s,
-      5 - oy * s,
+      PICK.margin - ox * s,
+      PICK.margin - oy * s,
       (im.naturalWidth || im.width || w) * s,
       (im.naturalHeight || im.height || h) * s,
     );
@@ -222,10 +328,10 @@ function makeWalker({ cfg, mk }) {
           c1 = Math.min(c1, y);
           e = Math.max(e, y);
         }
-      const m = 12;
-      if (b > a && b - a + m * 2 < iw * 0.9 && e - c1 + m * 2 < ih * 0.9) {
-        const X = Math.max(0, a - 5 - m) / s,
-          Y = Math.max(0, c1 - 5 - m) / s;
+      const m = PICK.cropPad;
+      if (b > a && b - a + m * 2 < iw * PICK.cropBelow && e - c1 + m * 2 < ih * PICK.cropBelow) {
+        const X = Math.max(0, a - PICK.margin - m) / s,
+          Y = Math.max(0, c1 - PICK.margin - m) / s;
         return load(im, Math.min(w - X, (b - a + m * 2) / s), Math.min(h - Y, (e - c1 + m * 2) / s), X, Y, false);
       }
     }
@@ -255,9 +361,10 @@ function makeWalker({ cfg, mk }) {
     const N = W * H;
     mask = new Uint8Array(N);
     let clear = 0;
-    for (let y = 5; y < H - 5; y++) for (let x = 5; x < W - 5; x++) if (src[(y * W + x) * 4 + 3] < 128) clear++;
-    for (let i = 0; i < N; i++) mask[i] = src[i * 4 + 3] >= 128 ? 1 : 0;
-    if (cfg.cut && clear < N * 0.03) {
+    for (let y = PICK.margin; y < H - PICK.margin; y++)
+      for (let x = PICK.margin; x < W - PICK.margin; x++) if (src[(y * W + x) * 4 + 3] < PICK.solidAlpha) clear++;
+    for (let i = 0; i < N; i++) mask[i] = src[i * 4 + 3] >= PICK.solidAlpha ? 1 : 0;
+    if (cfg.cut && clear < N * PICK.clearRatio) {
       // 縁の色の中央値を背景色とみなし、外側からつながる部分だけ消す
       const e = [[], [], []];
       for (let x = 6; x < W - 6; x++)
@@ -312,7 +419,7 @@ function makeWalker({ cfg, mk }) {
               c.push(j);
             }
         }
-        if (c.length < 30) for (const p of c) mask[p] = 0;
+        if (c.length < PICK.speck) for (const p of c) mask[p] = 0;
       }
   }
   function erode(a, r) {
@@ -343,18 +450,18 @@ function makeWalker({ cfg, mk }) {
 
   /* ---- 描かれた線を見つける（まわりより暗く、細い部分） ---- */
   let ink,
-    inkS,
-    inkD,
+    inkStrong,
+    inkDark,
     under,
-    uc,
+    underColor,
     keep,
-    seam = [],
+    seams = [],
     back = {},
     farTop = {},
     legExt = {};
   function findInk() {
     const N = W * H,
-      R = 8;
+      R = INK.radius;
     let a = new Float32Array(N);
     for (let i = 0; i < N; i++) {
       const o = i * 4;
@@ -380,26 +487,26 @@ function makeWalker({ cfg, mk }) {
       };
     const c = pass(pass(a, Math.max), Math.min);
     ink = new Uint8Array(N);
-    inkS = new Uint8Array(N);
+    inkStrong = new Uint8Array(N);
     for (let i = 0; i < N; i++) {
       const d = c[i] - l[i];
-      ink[i] = mask[i] && d > 22 ? 1 : 0;
-      inkS[i] = mask[i] && d > 60 ? 1 : 0;
+      ink[i] = mask[i] && d > INK.diff ? 1 : 0;
+      inkStrong[i] = mask[i] && d > INK.strongDiff ? 1 : 0;
     }
-    inkD = null;
+    inkDark = null;
     // 黒い模様にくっついた輪郭も拾う：いちばん暗い色で、細い部分
     const dk = [];
     for (let i = 0; i < N; i += 3) if (ink[i]) dk.push(l[i]);
     if (dk.length > 20) {
       dk.sort((a, b) => a - b);
-      const th = dk[Math.floor(dk.length * 0.1)] + 16,
+      const th = dk[Math.floor(dk.length * INK.darkPart)] + INK.darkRange,
         D = new Uint8Array(N);
       for (let i = 0; i < N; i++) D[i] = mask[i] && l[i] < th ? 1 : 0;
-      const er = erode(D, 6),
+      const er = erode(D, INK.thick),
         inv = er.map(v => (v ? 0 : 1)),
-        op = erode(inv, 7);
-      inkD = new Uint8Array(N);
-      for (let i = 0; i < N; i++) if (D[i] && op[i]) ink[i] = inkS[i] = inkD[i] = 1;
+        op = erode(inv, INK.thickAround);
+      inkDark = new Uint8Array(N);
+      for (let i = 0; i < N; i++) if (D[i] && op[i]) ink[i] = inkStrong[i] = inkDark[i] = 1;
     }
   }
 
@@ -417,7 +524,7 @@ function makeWalker({ cfg, mk }) {
     }
     return r;
   }
-  const med = a => (a.length ? [...a].sort((p, q) => p - q)[a.length >> 1] : 0);
+  const median = a => (a.length ? [...a].sort((p, q) => p - q)[a.length >> 1] : 0);
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   // 絵の範囲・向き・列ごとの上端と下端を測る
   function measureBody() {
@@ -468,18 +575,18 @@ function makeWalker({ cfg, mk }) {
     // 絵の範囲に対する割合から位置を出す（u はお尻側が0、頭側が1）
     const P = (u, v) => ({ x: d > 0 ? x0 + bw * u : x1 - bw * u, y: y0 + bh * v });
     // 背中などの高さ：ならんだ列の上端の中央値
-    const topNear = xs => med(xs.map(x => topY[clamp(x, x0, x1)]));
+    const topNear = xs => median(xs.map(x => topY[clamp(x, x0, x1)]));
     return { empty, x0, x1, y0, y1, bw, bh, topY, botY, d, P, topNear };
   }
   // おなかの下のいちばん広いすき間（後ろ足と前足のあいだ）を探す
   function findLegGap({ x0, x1, y0, bw, bh }) {
     let best = null;
-    for (let f = 0.97; f >= 0.8; f -= 0.02) {
-      const r = runs(Math.round(y0 + bh * f)).filter(a => a[1] - a[0] > bw * 0.015);
+    for (let f = LEGS.scanBottom; f >= LEGS.scanTop; f -= LEGS.scanStep) {
+      const r = runs(Math.round(y0 + bh * f)).filter(a => a[1] - a[0] > bw * LEGS.minWidth);
       for (let i = 1; i < r.length; i++) {
         const g = r[i][0] - r[i - 1][1],
           m = (r[i][0] + r[i - 1][1]) / 2;
-        if (m > x0 + bw * 0.22 && m < x1 - bw * 0.18 && (!best || g > best.g * 1.25))
+        if (m > x0 + bw * LEGS.gapLeft && m < x1 - bw * LEGS.gapRight && (!best || g > best.g * LEGS.gapWider))
           best = { g, m: Math.round(m), a: r[i - 1][1], b: r[i][0] };
       }
     }
@@ -490,12 +597,12 @@ function makeWalker({ cfg, mk }) {
     const xs = [];
     for (let x = gap.a + 2; x < gap.b - 2; x++) if (botY[x] > 0) xs.push(x);
     const v = xs.map(x => botY[x]).sort((p, q) => p - q),
-      mn = v[Math.floor(v.length * 0.04)] ?? botY[gap.m];
-    const ok = xs.filter(x => botY[x] >= mn - 2 && botY[x] < mn + (y1 - mn) * 0.22);
+      mn = v[Math.floor(v.length * LEGS.bellyPick)] ?? botY[gap.m];
+    const ok = xs.filter(x => botY[x] >= mn - 2 && botY[x] < mn + (y1 - mn) * LEGS.bellyBand);
     if (!ok.length) return { m: gap.m, belly: botY[gap.m] };
     return {
       m: ok.reduce((p, q) => (Math.abs(q - gap.m) < Math.abs(p - gap.m) ? q : p)),
-      belly: med(ok.map(x => botY[x])),
+      belly: median(ok.map(x => botY[x])),
     };
   }
   // 前後どちらかの足のかたまりを、手前と奥の2本に分ける。分け目がなければ1本のまま返す
@@ -506,49 +613,54 @@ function makeWalker({ cfg, mk }) {
       w = b - a;
     let cut = 0,
       sc = 0;
-    for (let x = Math.round(a + w * 0.25); x <= a + w * 0.78; x++) {
+    for (let x = Math.round(a + w * LEGS.splitFrom); x <= a + w * LEGS.splitTo; x++) {
       if (!deep(x)) {
+        // すき間が見える
         cut = x;
         sc = 9;
         break;
-      } // すき間が見える
+      }
       let h = 0,
         n = 0;
       const e = Math.min(botY[x], y1) - lh * 0.12;
       for (let y = Math.round(belly + lh * 0.1); y < e; y++) {
         n++;
+        // 両側に絵がある線だけ数える
         if (!mask[y * W + x - 13] || !mask[y * W + x + 13]) continue;
         for (let k = -3; k < 4; k++)
           if (ink[y * W + x + k]) {
             h++;
             break;
           }
-      } // 両側に絵がある線だけ数える
+      }
       const near = 1 - Math.abs((x - a) / w - 0.52) * 0.3,
         v = n ? (h / n) * near : 0;
       if (v > sc) {
+        // 足の境目の線
         sc = v;
         cut = x;
-      } // 足の境目の線
+      }
     }
-    if (sc < 0.6) {
+    if (sc < LEGS.splitScore) {
       // 足の下端の段差
-      const h1 = med(xs.filter(x => x < a + w / 2).map(x => botY[x])),
-        h2 = med(xs.filter(x => x >= a + w / 2).map(x => botY[x]));
-      if (Math.abs(h1 - h2) > bh * 0.03) {
+      const h1 = median(xs.filter(x => x < a + w / 2).map(x => botY[x])),
+        h2 = median(xs.filter(x => x >= a + w / 2).map(x => botY[x]));
+      if (Math.abs(h1 - h2) > bh * LEGS.stepDiff) {
         const m = (h1 + h2) / 2;
         cut = xs.find(x => x > a + w * 0.2 && botY[x] > m !== h1 > m) || Math.round(a + w / 2);
         sc = 1;
       }
     }
+    // x: 足の中央、b: 足裏の高さ、w: 太さの半分
+    // 足裏は、いちばん低い点ではなく代表値にする（となりの足のつま先に引っぱられないように）
     const leg = q => ({
       x: (q[0] + q[q.length - 1]) / 2,
-      b: q.map(x => botY[x]).sort((a, b) => a - b)[Math.floor((q.length - 1) * 0.72)], // いちばん低い点ではなく足裏の代表値（となりの足のつま先に引っぱられないように）
+      b: q.map(x => botY[x]).sort((a, b) => a - b)[Math.floor((q.length - 1) * LEGS.sole)],
       w: (q[q.length - 1] - q[0]) / 2,
     });
     const l = xs.filter(x => x < cut),
       r = xs.filter(x => x > cut);
-    return sc >= 0.6 && l.length > 3 && r.length > 3 ? [leg(l), leg(r)] : [leg(xs)];
+    return sc >= LEGS.splitScore && l.length > 3 && r.length > 3 ? [leg(l), leg(r)] : [leg(xs)];
   }
   // 足を探す。legs は [後ろ手前, 後ろ奥, 前手前, 前奥]、count は絵に描いてある足の数
   function findLegs(body) {
@@ -562,14 +674,14 @@ function makeWalker({ cfg, mk }) {
     if (!gap) return guess();
     const { m, belly } = findBelly(body, gap),
       lh = y1 - belly;
-    if (!(lh > bh * 0.06)) return guess();
-    const deep = x => botY[x] > belly + lh * 0.45;
+    if (!(lh > bh * LEGS.minHeight)) return guess();
+    const deep = x => botY[x] > belly + lh * LEGS.depth;
     // すき間の中ほどから左右へたどり、足のある列を集める
     const group = s => {
       const xs = [];
       let x = m;
       while (x > x0 && x < x1 && !deep(x)) x += s;
-      for (let miss = 0; x >= x0 && x <= x1 && miss < lh * 0.7 + 4; x += s) {
+      for (let miss = 0; x >= x0 && x <= x1 && miss < lh * LEGS.missRun + 4; x += s) {
         if (deep(x)) {
           miss = 0;
           xs.push(x);
@@ -595,13 +707,13 @@ function makeWalker({ cfg, mk }) {
     // 下まで伸びているほうを、手前の足とみなす
     const order = g => {
       if (d < 0) g.reverse();
-      return g.length > 1 && g[1].b > g[0].b + bh * 0.012 ? [g[1], g[0]] : g;
+      return g.length > 1 && g[1].b > g[0].b + bh * LEGS.nearDiff ? [g[1], g[0]] : g;
     };
     const hind = order(d > 0 ? a : b),
       fore = order(d > 0 ? b : a);
     const legs = [hind[0], hind[1] || hind[0], fore[0], fore[1] || fore[0]].map(l => ({
       h: { x: l.x, y: belly },
-      f: { x: l.x, y: l.b - (l.b - belly) * 0.16 },
+      f: { x: l.x, y: l.b - (l.b - belly) * LEGS.ankle },
       w: l.w,
       gy: l.b,
     }));
@@ -613,7 +725,7 @@ function makeWalker({ cfg, mk }) {
       bk = body.topNear([x, x + 4, x - 4]);
     for (const l of legs)
       if (l.w) {
-        const up = Math.min((l.f.y - belly) * 0.5, Math.max(0, belly - bk) * 0.35);
+        const up = Math.min((l.f.y - belly) * HIP.upLeg, Math.max(0, belly - bk) * HIP.upBody);
         l.h.y = belly - up;
         l.cy = belly;
       }
@@ -622,18 +734,19 @@ function makeWalker({ cfg, mk }) {
       [legs[0], legs[1]],
       [legs[2], legs[3]],
     ])
-      if (n.w && f.w) f.h.y = Math.max(belly - Math.max(0, belly - bk) * 0.6, Math.min(belly - 2, n.h.y + f.gy - n.gy));
+      if (n.w && f.w)
+        f.h.y = Math.max(belly - Math.max(0, belly - bk) * HIP.upBodyFar, Math.min(belly - 2, n.h.y + f.gy - n.gy));
   }
   // 頭：背中より高く出ている範囲。見つからなければ、前3分の1の上半分の重心
   function findHead({ x0, x1, y0, bw, bh, topY, d, P }, belly, bx, back) {
     const front = d > 0 ? x1 : x0;
     let hs = null;
     for (let x = bx; d > 0 ? x <= x1 : x >= x0; x += d)
-      if (topY[x] < back - bh * 0.09) {
+      if (topY[x] < back - bh * HEAD_AT.rise) {
         hs = x;
         break;
       }
-    if (hs !== null && Math.abs(front - hs) > bw * 0.12 && Math.abs(front - hs) < bw * 0.88) {
+    if (hs !== null && Math.abs(front - hs) > bw * HEAD_AT.minWidth && Math.abs(front - hs) < bw * HEAD_AT.maxWidth) {
       const w = Math.abs(front - hs);
       let t = H;
       for (let x = Math.min(hs, front); x <= Math.max(hs, front); x++) t = Math.min(t, topY[x]);
@@ -644,7 +757,7 @@ function makeWalker({ cfg, mk }) {
       n = 0;
     for (let y = y0; y < y0 + bh * 0.5; y++)
       for (let x = x0; x < x1; x++)
-        if (mask[y * W + x] && (d > 0 ? x > x0 + bw * 0.66 : x < x1 - bw * 0.66)) {
+        if (mask[y * W + x] && (d > 0 ? x > x0 + bw * HEAD_AT.front : x < x1 - bw * HEAD_AT.front)) {
           sx += x;
           sy += y;
           n++;
@@ -655,14 +768,14 @@ function makeWalker({ cfg, mk }) {
   function findNeck(head, mid) {
     const { x: hx, y: hy } = head,
       D = Math.hypot(mid.x - hx, mid.y - hy) || 1,
-      want = Math.min(head.w * 0.4, D * 0.75);
+      want = Math.min(head.w * NECK_AT.fromHead, D * NECK_AT.maxWay);
     let nr = want,
       nb = D * 0.6;
-    for (let q = want * 0.5; q < D * 1.4; q++) {
+    for (let q = want * NECK_AT.searchFrom; q < D * NECK_AT.searchTo; q++) {
       const X = Math.round(hx + ((mid.x - hx) * q) / D),
         Y = Math.round(hy + ((mid.y - hy) * q) / D);
       if (X < 0 || Y < 0 || X >= W || Y >= H) break;
-      if ((inkD || inkS)[Y * W + X] && Math.abs(q - want) < nb) {
+      if ((inkDark || inkStrong)[Y * W + X] && Math.abs(q - want) < nb) {
         nb = Math.abs(q - want);
         nr = q;
       }
@@ -678,7 +791,7 @@ function makeWalker({ cfg, mk }) {
       const x = d > 0 ? x0 + k : x1 - k,
         ys = [];
       for (let y = y0; y < y0 + bh * 0.8; y++) if (mask[y * W + x]) ys.push(y);
-      if (ys.length) end = { x, y: med(ys) };
+      if (ys.length) end = { x, y: median(ys) };
     }
     end = end || P(0, 0.4);
     const from = (i, p) => Math.hypot((i % W) - p.x, ((i / W) | 0) - p.y);
@@ -748,10 +861,10 @@ function makeWalker({ cfg, mk }) {
       }
       if (start < 0) break;
       const f = flood(start, ok);
-      if (!(f.n > 12 && f.n < total * 0.12)) continue;
+      if (!(f.n > 12 && f.n < total * TAIL_AT.maxArea)) continue;
       const { far, m } = farthest(f, end, s0);
       base = at(far);
-      stub = f.n / (m * m) > 0.4; // 丸くて短いしっぽは振らない
+      stub = f.n / (m * m) > TAIL_AT.stubArea; // 丸くて短いしっぽは振らない
       const t = farthest(f, base, -1);
       if (t.far >= 0) tip = at(t.far); // 端は「付け根から最も遠い点」に取り直す
       break;
@@ -765,16 +878,16 @@ function makeWalker({ cfg, mk }) {
           y: a.reduce((s, i) => s + ((i / W) | 0), 0) / a.length,
         });
       for (let k = 8; k < w.length - 1 && k < bw * 0.6; k++) {
-        const m = med(w.slice(2, k));
-        if (w[k] > m * 1.9 + 3) {
+        const m = median(w.slice(2, k));
+        if (w[k] > m * TAIL_AT.widen + 3) {
           base = cen(f.lv[Math.max(1, k - 3)]);
           break;
         }
       }
     }
     const l = base ? Math.hypot(base.x - tip.x, base.y - tip.y) : 0,
-      swing = !stub && l > bw * 0.05 && l < bw * 0.6;
-    return { tail: swing || stub ? base : { x: tip.x + d * bw * 0.12, y: tip.y }, tip, swing };
+      swing = !stub && l > bw * TAIL_AT.minLength && l < bw * TAIL_AT.maxLength;
+    return { tail: swing || stub ? base : { x: tip.x + d * bw * TAIL_AT.defaultLength, y: tip.y }, tip, swing };
   }
   function autoJoints() {
     findInk();
@@ -791,10 +904,15 @@ function makeWalker({ cfg, mk }) {
       k: { x: (l.h.x + l.f.x) / 2 + d * (fore ? 1 : -1) * bh * 0.012, y: (l.h.y + l.f.y) / 2 },
       f: { ...l.f },
     });
-    J = { 5: leg(legs[0], 0), 6: leg(legs[1], 0), 3: leg(legs[2], 1), 4: leg(legs[3], 1) };
-    const hindX = (J[5].h.x + J[6].h.x) / 2,
-      foreX = (J[3].h.x + J[4].h.x) / 2;
-    const bx = Math.round((J[5].h.x * 2 + hindX) / 3),
+    J = {
+      [HIND_NEAR]: leg(legs[0], 0),
+      [HIND_FAR]: leg(legs[1], 0),
+      [FRONT_NEAR]: leg(legs[2], 1),
+      [FRONT_FAR]: leg(legs[3], 1),
+    };
+    const hindX = (J[HIND_NEAR].h.x + J[HIND_FAR].h.x) / 2,
+      foreX = (J[FRONT_NEAR].h.x + J[FRONT_FAR].h.x) / 2;
+    const bx = Math.round((J[HIND_NEAR].h.x * 2 + hindX) / 3),
       back = body.topNear([-6, -3, 0, 3, 6].map(k => bx + k));
     const head = findHead(body, belly, bx, back);
     J.head = { x: head.x, y: head.y };
@@ -804,19 +922,20 @@ function makeWalker({ cfg, mk }) {
     J.tip = t.tip;
     cfg.tail = t.swing;
   }
-  const dirOf = () => (J.head.x + J.neck.x >= J[5].h.x + J.tail.x ? 1 : -1);
-  const two = () => cfg.legs === 2;
-  const drawnLegs = () => (two() ? [3, 5] : LEG);
+  const dirOf = () => (J.head.x + J.neck.x >= J[HIND_NEAR].h.x + J.tail.x ? 1 : -1);
+  const onlyTwoLegs = () => cfg.legs === 2;
+  const drawnLegs = () => (onlyTwoLegs() ? [FRONT_NEAR, HIND_NEAR] : LEG);
 
   /* ---- パーツ分け：骨から絵の中を広げていく ---- */
-  const isFar = k => k === 4 || k === 6;
   // 足の軸の、高さ y での横位置
-  const axisX = (j, y) => j.h.x + (j.f.x - j.h.x) * Math.max(0, Math.min(1, (y - j.h.y) / (j.f.y - j.h.y || 1)));
-  const palDist = (a, b) => Math.hypot(pal[a][0] - pal[b][0], pal[a][1] - pal[b][1], pal[a][2] - pal[b][2]);
+  const legAxisX = (j, y) => j.h.x + (j.f.x - j.h.x) * Math.max(0, Math.min(1, (y - j.h.y) / (j.f.y - j.h.y || 1)));
+  const colorDist = (a, b) =>
+    Math.hypot(palette[a][0] - palette[b][0], palette[a][1] - palette[b][1], palette[a][2] - palette[b][2]);
+  // いちばん多いものの名前
   const topKey = n => {
     const e = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
     return e && e[0];
-  }; // いちばん多いものの名前
+  };
   // 細い横線の下端と太さを、おなかの高さの近くで探す
   function lineAt(x, cy, lh, dn = lh * 0.3) {
     x = Math.round(x);
@@ -825,7 +944,7 @@ function makeWalker({ cfg, mk }) {
       if (ink[y * W + x]) {
         let t = y;
         while (t > 0 && ink[t * W + x]) t--;
-        return y - t <= 15 && t > 3 && mask[(t - 3) * W + x] ? { y, t: y - t } : null;
+        return y - t <= EDGE.maxLine && t > 3 && mask[(t - 3) * W + x] ? { y, t: y - t } : null;
       }
     return null;
   }
@@ -836,7 +955,7 @@ function makeWalker({ cfg, mk }) {
     const col = {};
     for (let q = 0; q < lh * 0.3; q++) {
       const i = ((y + q) | 0) * W + x;
-      if (i < W * H && mask[i] && !ink[i]) col[qi[i]] = (col[qi[i]] || 0) + 1;
+      if (i < W * H && mask[i] && !ink[i]) col[colorAt[i]] = (col[colorAt[i]] || 0) + 1;
     }
     const own = topKey(col);
     if (!own) return null;
@@ -847,10 +966,14 @@ function makeWalker({ cfg, mk }) {
         let t = y;
         while (t > 4 && ink[t * W + x]) t--;
         const a = (t - 3) * W + x;
-        if (y - t > 15 || !mask[a]) return null;
-        return { y, color: palDist(qi[a], own) > 60 };
+        if (y - t > EDGE.maxLine || !mask[a]) return null;
+        return { y, color: colorDist(colorAt[a], own) > EDGE.colorDiff };
       }
-      if (palDist(qi[i], own) > 60 && mask[i - 3 * W] && palDist(qi[i - 3 * W], own) > 60)
+      if (
+        colorDist(colorAt[i], own) > EDGE.colorDiff &&
+        mask[i - 3 * W] &&
+        colorDist(colorAt[i - 3 * W], own) > EDGE.colorDiff
+      )
         return { y, color: true, bare: true };
     }
     return null;
@@ -870,7 +993,7 @@ function makeWalker({ cfg, mk }) {
     const v = [];
     for (let f = 0.2; f < 0.64; f += 0.04) {
       const y = Math.round(cy + lh * f),
-        x0 = Math.round(axisX(j, y));
+        x0 = Math.round(legAxisX(j, y));
       let q = 0,
         hit = false;
       for (; q < j.w * 1.9; q++) {
@@ -884,14 +1007,14 @@ function makeWalker({ cfg, mk }) {
     const sl = [];
     for (let a = 0; a < v.length; a++)
       for (let b = a + 3; b < v.length; b++) sl.push((v[b][1] - v[a][1]) / (v[b][0] - v[a][0] || 1));
-    const m = Math.max(-0.5, Math.min(0.5, med(sl))),
-      q0 = med(v.map(([y, q]) => q - m * y));
+    const m = Math.max(-0.5, Math.min(0.5, median(sl))),
+      q0 = median(v.map(([y, q]) => q - m * y));
     return y => Math.max(j.w * 0.4, Math.min(j.w * 1.7, q0 + m * Math.max(cy, Math.min(cy + lh * 0.65, y)))) + 3;
   }
   // 手前の足に隠れたおなかの線を、左右の線をつないで胴体に描き足すための、線の位置 (c.band)
   function setBellyBand(c, j, lh) {
     const { cy } = c,
-      ax = axisX(j, cy);
+      ax = legAxisX(j, cy);
     const find = s => {
       const v = [];
       for (let q = 4; q < 20; q++) {
@@ -899,7 +1022,7 @@ function makeWalker({ cfg, mk }) {
           l = lineAt(x, cy, lh, Math.max(8, lh * 0.12));
         if (l && mask[(l.y - l.t - 2) * W + Math.round(x)]) v.push(l);
       }
-      return v.length > 2 ? { y: med(v.map(l => l.y)), t: med(v.map(l => l.t)) } : null;
+      return v.length > 2 ? { y: median(v.map(l => l.y)), t: median(v.map(l => l.t)) } : null;
     };
     const l = find(-1),
       r = find(1);
@@ -919,7 +1042,7 @@ function makeWalker({ cfg, mk }) {
   // 奥の足は、上を横切る線（おなかや胸の線）より下だけ。線そのものは胴体のもの。境目の高さが c.cut
   function setFarCut(c, k, j, lh) {
     const { cy } = c,
-      ax = axisX(j, cy),
+      ax = legAxisX(j, cy),
       a = Math.round(ax - j.w * 0.7),
       b = Math.round(ax + j.w * 0.7),
       f = [],
@@ -950,10 +1073,10 @@ function makeWalker({ cfg, mk }) {
         if (f[i - q] >= 0) return f[i - q];
         if (f[i + q] >= 0) return f[i + q];
       }
-      return med(seen);
+      return median(seen);
     };
     c.cut = x => (found ? near(Math.max(0, Math.min(f.length - 1, x - a))) + 1 : cy);
-    for (const x of bare) seam.push([x, c.cut(x) - 1]);
+    for (const x of bare) seams.push([x, c.cut(x) - 1]);
     // 足の断面を、そのままつけ根まで延ばすための情報（胴体の裏に隠れる太もも）
     let yr = 0;
     for (let x = a; x <= b; x++) yr = Math.max(yr, c.cut(x));
@@ -963,7 +1086,7 @@ function makeWalker({ cfg, mk }) {
       lo: Math.round(c.L(yr) - 3),
       hi: Math.round(c.R(yr) - 3),
       y0: Math.round(j.h.y - (c.lo + c.hi) * 0.35),
-      ax: y => Math.round(axisX(j, y)),
+      ax: y => Math.round(legAxisX(j, y)),
     };
   }
   // 足 k の、胴体との境目と幅を測る。大きさを測れない足は null
@@ -979,7 +1102,7 @@ function makeWalker({ cfg, mk }) {
     c.R = legSide(j, cy, lh, 1);
     c.lo = c.L(cy);
     c.hi = c.R(cy);
-    legExt[k] = { lo: y => c.L(y) + 2, hi: y => c.R(y) + 2, ax: y => axisX(j, y) };
+    legExt[k] = { lo: y => c.L(y) + 2, hi: y => c.R(y) + 2, ax: y => legAxisX(j, y) };
     if (far) setFarCut(c, k, j, lh);
     else setBellyBand(c, j, lh);
     return c;
@@ -992,8 +1115,9 @@ function makeWalker({ cfg, mk }) {
   function makeAllowed(L, cuts) {
     // その画素から下へ、絵がどこまで続いているか
     const N = W * H,
-      runB = new Int16Array(N);
-    for (let i = N - 1; i >= 0; i--) if (mask[i]) runB[i] = i + W < N && mask[i + W] ? runB[i + W] : (i / W) | 0;
+      bottomOf = new Int16Array(N);
+    for (let i = N - 1; i >= 0; i--)
+      if (mask[i]) bottomOf[i] = i + W < N && mask[i + W] ? bottomOf[i + W] : (i / W) | 0;
     const plane = {};
     for (const k of L) plane[k] = [J[k].h, unit(J[k].h, J[k].f)];
     return (k, x, y) => {
@@ -1003,9 +1127,9 @@ function makeWalker({ cfg, mk }) {
       if (!c) return (x - p[0].x) * p[1].x + (y - p[0].y) * p[1].y > 0;
       if (c.far ? y <= c.cut(x) : y <= p[0].y) return false;
       // 足の幅の外では、下まで伸びている列だけが足。それ以外はおなか
-      const dx = x - axisX(J[k], y),
+      const dx = x - legAxisX(J[k], y),
         e = x + Math.sign(dx) * 16;
-      if ((dx < 0 ? -dx <= c.L(y) : dx <= c.R(y)) || (y > c.cy && runB[y * W + x] > c.deep)) return true;
+      if ((dx < 0 ? -dx <= c.L(y) : dx <= c.R(y)) || (y > c.cy && bottomOf[y * W + x] > c.deep)) return true;
       // 外側の輪郭（すぐ外が背景）は、足と一緒に動かす
       return y <= c.cy + 4 && Math.abs(dx) < c.w * 1.7 && (e < 0 || e >= W || !mask[y * W + e]);
     };
@@ -1028,11 +1152,11 @@ function makeWalker({ cfg, mk }) {
       line(k, J[k].h, J[k].k);
       line(k, J[k].k, J[k].f);
     }
-    if (cfg.tail) line(2, J.tail, J.tip);
-    line(1, J.neck, J.head);
+    if (cfg.tail) line(TAIL, J.tail, J.tip);
+    line(HEAD, J.neck, J.head);
     const R = Math.hypot(J.head.x - J.neck.x, J.head.y - J.neck.y) * 0.7;
     for (let y = -R; y < R; y++)
-      for (let x = -R; x < R; x++) if (x * x + y * y < R * R) put(1, J.head.x + x, J.head.y + y);
+      for (let x = -R; x < R; x++) if (x * x + y * y < R * R) put(HEAD, J.head.x + x, J.head.y + y);
     // 胴体：しっぽ・首・前後のつけ根を結ぶ四角形。下端は、奥の足の上の線を越えない
     const d = dirOf(),
       hips = L.map(k => {
@@ -1051,13 +1175,17 @@ function makeWalker({ cfg, mk }) {
     for (const p of [bt, bn, h0, h1]) g.lineTo(p.x, p.y);
     g.fill();
     const bd = g.getImageData(0, 0, W, H).data;
-    for (let i = 0; i < W * H; i++) if (bd[i * 4 + 3] > 128) put(0, i % W, i / W);
-    line(0, bt, bn);
+    for (let i = 0; i < W * H; i++) if (bd[i * 4 + 3] > 128) put(BODY, i % W, i / W);
+    line(BODY, bt, bn);
   }
   // 置いた色を近い順に広げる。線をまたぐのは「遠い」とみなし、描かれた輪郭に沿って分ける
   function growParts(allowed) {
     const N = W * H,
-      soft = { 1: [J.neck, unit(J.neck, J.head), 1.5], 2: [J.tail, unit(J.tail, J.tip), 3] }; // 頭としっぽは、つけ根より後ろへ広がりにくくする
+      // 頭としっぽは、つけ根より後ろへ広がりにくくする
+      soft = {
+        [HEAD]: [J.neck, unit(J.neck, J.head), GROW.headBack],
+        [TAIL]: [J.tail, unit(J.tail, J.tip), GROW.tailBack],
+      };
     const grow = strict => {
       const Q = 1024,
         bk = Array.from({ length: Q }, () => []),
@@ -1086,7 +1214,7 @@ function makeWalker({ cfg, mk }) {
               const j = v * W + u;
               if (!mask[j] || (strict && !allowed(k, u, v))) continue;
               let w = a && c ? 3 : 2;
-              if (ink[j]) w += 240;
+              if (ink[j]) w += GROW.lineCost;
               const p = soft[k];
               if (p && (u - p[0].x) * p[1].x + (v - p[0].y) * p[1].y < 0) w = (w * p[2]) | 0;
               if (t + w < dist[j]) {
@@ -1101,37 +1229,38 @@ function makeWalker({ cfg, mk }) {
       }
     };
     grow(true);
+    // どこにも入らなかった所は、条件をゆるめて広げる
     for (let i = 0; i < N; i++)
       if (mask[i] && lab[i] === NONE) {
         grow(false);
         break;
-      } // どこにも入らなかった所は、条件をゆるめて広げる
+      }
   }
   // 手前の足：つけ根からおなかの線まで、足の幅の中はすべて足にする
   function fillNearLeg(j, k, c) {
     const lh = j.f.y - c.cy,
       take = i => {
-        if (lab[i] === 0 && ov[i] === NONE) lab[i] = k;
+        if (lab[i] === BODY && ov[i] === NONE) lab[i] = k;
       };
     for (let y = Math.max(0, Math.ceil(j.h.y)); y <= c.cy + lh * 0.4 && y < H; y++) {
-      const ax = axisX(j, y);
+      const ax = legAxisX(j, y);
       for (let x = Math.max(0, Math.ceil(ax - c.L(y))); x <= Math.min(W - 1, ax + c.R(y)); x++) take(y * W + x);
     }
   }
   // 手前の足：おなかの線より下に残った胴体を、足に入れる
   function fillBelowBelly(j, k, c) {
-    const ax = axisX(j, c.cy),
+    const ax = legAxisX(j, c.cy),
       lh = j.f.y - c.cy;
     for (let x = Math.max(1, Math.round(ax - c.lo - 14)); x < Math.min(W - 1, ax + c.hi + 14); x++)
       for (let y = c.band(x).y + 3; y < c.cy + lh * 0.7; y++) {
         const i = y * W + x;
-        if (lab[i] === 0 && ov[i] === NONE) lab[i] = k;
+        if (lab[i] === BODY && ov[i] === NONE) lab[i] = k;
       }
   }
   // 奥の足：おなかの線の下に残った、輪郭の根元（出っぱり）を胴体から外す
   function trimFarRoot(j, k, c) {
     const lh = j.f.y - c.cy,
-      ax = axisX(j, c.cy),
+      ax = legAxisX(j, c.cy),
       a = Math.round(ax - c.lo - 26),
       b = Math.round(ax + c.hi + 26),
       v = [];
@@ -1158,40 +1287,40 @@ function makeWalker({ cfg, mk }) {
       lim++;
       for (let y = lim + 1; y < c.cy + lh * 0.6; y++) {
         const i = y * W + x;
-        if (lab[i] === 0 && ov[i] === NONE && (ink[i] || y > lim + 3)) {
+        if (lab[i] === BODY && ov[i] === NONE && (ink[i] || y > lim + 3)) {
           const d = x - ax;
           lab[i] = d >= -c.lo && d <= c.hi ? k : NONE;
         }
       }
     }
   }
-  // 手前の足の後ろに描き足す胴体を決める。under は種類（1:地の色 2:おなかの線 3:つけ根の上のほう）、uc は色、keep は絵の端でも残すかどうか
+  // 手前の足の後ろに描き足す胴体を決める。under は種類 (UNDER_…)、underColor は色、keep は絵の端でも残すかどうか
   function markUnder(L, cuts) {
     const N = W * H,
       near = L.filter(k => cuts[k] && !cuts[k].far);
     under = new Uint8Array(N);
-    uc = new Uint8Array(N).fill(255);
+    underColor = new Uint8Array(N).fill(NO_COLOR);
     keep = new Uint8Array(N);
     const mark = (i, kind, k) => {
       const c = cuts[k],
-        d = (i % W) - axisX(J[k], (i / W) | 0);
+        d = (i % W) - legAxisX(J[k], (i / W) | 0);
       under[i] = kind;
-      uc[i] = c.fill;
+      underColor[i] = c.fill;
       keep[i] = (d < 0 ? c.nl : c.nr) ? 1 : 0;
     };
     // 足のすぐ横の、胴体の地の色
     for (const k of near) {
       const c = cuts[k],
         lh = J[k].f.y - c.cy,
-        ax = axisX(J[k], c.cy),
+        ax = legAxisX(J[k], c.cy),
         n = {};
       for (let x = Math.max(0, Math.round(ax - c.lo - 24)); x < Math.min(W, ax + c.hi + 24); x++)
         if (x < ax - c.lo - 3 || x > ax + c.hi + 3)
           for (let y = Math.round(c.cy - lh * 0.45); y < c.cy - 5; y++) {
             const i = y * W + x;
-            if (lab[i] === 0 && !ink[i]) n[qi[i]] = (n[qi[i]] || 0) + 1;
+            if (lab[i] === BODY && !ink[i]) n[colorAt[i]] = (n[colorAt[i]] || 0) + 1;
           }
-      c.fill = +(topKey(n) ?? 255);
+      c.fill = +(topKey(n) ?? NO_COLOR);
     }
     // 手前の足の中
     for (let i = 0; i < N; i++) {
@@ -1202,18 +1331,18 @@ function makeWalker({ cfg, mk }) {
         b = c.band(i % W),
         h = J[k].h.y;
       if (y > b.y) continue;
-      mark(i, y > b.y - b.t ? 2 : y < h + (c.cy - h) * 0.55 ? 3 : 1, k);
+      mark(i, y > b.y - b.t ? UNDER_LINE : y < h + (c.cy - h) * 0.55 ? UNDER_HIP : UNDER_FILL, k);
     }
     // 手前の足のすぐ横にある、ほかの足の中
     for (const k of near) {
       const c = cuts[k],
         lh = J[k].f.y - c.cy,
-        ax = axisX(J[k], c.cy);
+        ax = legAxisX(J[k], c.cy);
       for (let x = Math.max(1, Math.round(ax - c.lo - 9)); x < Math.min(W - 1, ax + c.hi + 9); x++) {
         const b = c.band(x);
         for (let y = Math.round(c.cy - lh * 0.6); y <= b.y; y++) {
           const i = y * W + x;
-          if (!mask[i] || under[i] || !((lab[i] > 2 && lab[i] < 7) || (lab[i] === NONE && ov[i] === NONE))) continue;
+          if (!mask[i] || under[i] || !(isLeg(lab[i]) || (lab[i] === NONE && ov[i] === NONE))) continue;
           let by = b.y;
           if (x < ax - c.lo || x > ax + c.hi) {
             const o = cuts[lab[i]];
@@ -1223,7 +1352,7 @@ function makeWalker({ cfg, mk }) {
               by = Math.min(by, t + 1);
             }
           }
-          if (y <= by) mark(i, y > by - b.t ? 2 : 1, k);
+          if (y <= by) mark(i, y > by - b.t ? UNDER_LINE : UNDER_FILL, k);
         }
       }
     }
@@ -1233,8 +1362,8 @@ function makeWalker({ cfg, mk }) {
     for (let i = 0; i < W * H; i++) {
       const o = ov[i];
       if (!mask[i] || o === ERASE) lab[i] = NONE;
-      else if (o !== NONE) lab[i] = two() && isFar(o) ? o - 1 : o;
-      else if (lab[i] === NONE) lab[i] = 0;
+      else if (o !== NONE) lab[i] = onlyTwoLegs() && isFar(o) ? nearOf(o) : o;
+      else if (lab[i] === NONE) lab[i] = BODY;
     }
   }
   function segment() {
@@ -1243,7 +1372,7 @@ function makeWalker({ cfg, mk }) {
     lab = new Uint8Array(W * H).fill(NONE);
     farTop = {};
     legExt = {};
-    seam = [];
+    seams = [];
     back = {};
     for (const k of L) {
       const c = measureLeg(k);
@@ -1276,7 +1405,7 @@ function makeWalker({ cfg, mk }) {
             f,
             Math.abs(src[o] - src[j]) + Math.abs(src[o + 1] - src[j + 1]) + Math.abs(src[o + 2] - src[j + 2]),
           );
-        const w = f < 30 ? 1 : 0.08,
+        const w = f < COLOR.flatDiff ? 1 : COLOR.edgeWeight,
           key = ((src[o] >> 3) << 10) | ((src[o + 1] >> 3) << 5) | (src[o + 2] >> 3);
         let b = bins.get(key);
         if (!b) bins.set(key, (b = [0, 0, 0, 0]));
@@ -1288,32 +1417,32 @@ function makeWalker({ cfg, mk }) {
     const pts = [...bins.values()].map(b => [b[0] / b[3], b[1] / b[3], b[2] / b[3], b[3]]).sort((a, b) => b[3] - a[3]);
     const D = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
     if (!pts.length) {
-      pal = [[0, 0, 0]];
-      qi = new Uint8Array(N);
+      palette = [[0, 0, 0]];
+      colorAt = new Uint8Array(N);
       return;
     }
-    pal = [pts[0].slice(0, 3)];
-    const dist = pts.map(p => D(p, pal[0]));
-    while (pal.length < K) {
+    palette = [pts[0].slice(0, 3)];
+    const dist = pts.map(p => D(p, palette[0]));
+    while (palette.length < K) {
       let bi = -1,
         bv = 0;
       pts.forEach((p, i) => {
         const v = dist[i] * Math.sqrt(p[3]);
-        if (dist[i] > 500 && v > bv) {
+        if (dist[i] > COLOR.minDist && v > bv) {
           bv = v;
           bi = i;
         }
       });
       if (bi < 0) break;
       const c = pts[bi].slice(0, 3);
-      pal.push(c);
+      palette.push(c);
       pts.forEach((p, i) => (dist[i] = Math.min(dist[i], D(p, c))));
     }
     const near = p => {
       let b = 0,
         v = 1e9;
-      for (let i = 0; i < pal.length; i++) {
-        const e = D(p, pal[i]);
+      for (let i = 0; i < palette.length; i++) {
+        const e = D(p, palette[i]);
         if (e < v) {
           v = e;
           b = i;
@@ -1321,8 +1450,8 @@ function makeWalker({ cfg, mk }) {
       }
       return b;
     };
-    for (let t = 0; t < 6; t++) {
-      const s = pal.map(() => [0, 0, 0, 0]);
+    for (let t = 0; t < COLOR.rounds; t++) {
+      const s = palette.map(() => [0, 0, 0, 0]);
       for (const p of pts) {
         const a = s[near(p)];
         a[0] += p[0] * p[3];
@@ -1330,10 +1459,11 @@ function makeWalker({ cfg, mk }) {
         a[2] += p[2] * p[3];
         a[3] += p[3];
       }
-      pal = pal.map((c, i) => (s[i][3] ? s[i].slice(0, 3).map(v => v / s[i][3]) : c));
+      palette = palette.map((c, i) => (s[i][3] ? s[i].slice(0, 3).map(v => v / s[i][3]) : c));
     }
-    pal.sort((a, b) => b[0] * 0.3 + b[1] * 0.59 + b[2] * 0.11 - (a[0] * 0.3 + a[1] * 0.59 + a[2] * 0.11)); // 暗い線をあとに描く
-    qi = new Uint8Array(N);
+    // 暗い線をあとに描く
+    palette.sort((a, b) => b[0] * 0.3 + b[1] * 0.59 + b[2] * 0.11 - (a[0] * 0.3 + a[1] * 0.59 + a[2] * 0.11));
+    colorAt = new Uint8Array(N);
     const cache = new Map();
     for (let i = 0; i < N; i++)
       if (mask[i]) {
@@ -1357,43 +1487,45 @@ function makeWalker({ cfg, mk }) {
         const k = (src[o] << 16) | (src[o + 1] << 8) | src[o + 2];
         let v = cache.get(k);
         if (v === undefined) cache.set(k, (v = near([src[o], src[o + 1], src[o + 2]])));
-        qi[i] = v;
+        colorAt[i] = v;
       }
     // 輪郭線の色をそろえる（似た濃い色に分かれると、線が点線のように途切れるため）
     {
-      const c = new Int32Array(pal.length);
-      for (let i = 0; i < N; i++) if (ink[i]) c[qi[i]]++;
+      const c = new Int32Array(palette.length);
+      for (let i = 0; i < N; i++) if (ink[i]) c[colorAt[i]]++;
       let m = 0;
-      pal.forEach((p, i) => {
-        if (c[i] * (i >= pal.length / 2 ? 1 : 0.5) > c[m] * (m >= pal.length / 2 ? 1 : 0.5)) m = i;
+      palette.forEach((p, i) => {
+        if (c[i] * (i >= palette.length / 2 ? 1 : 0.5) > c[m] * (m >= palette.length / 2 ? 1 : 0.5)) m = i;
       });
       const L = p => p[0] * 0.3 + p[1] * 0.59 + p[2] * 0.11,
-        near = pal.map(p => Math.hypot(...p.map((v, z) => v - pal[m][z])) < 48 || L(p) < L(pal[m]));
-      for (let i = 0; i < N; i++) if (ink[i] && near[qi[i]]) qi[i] = m;
+        near = palette.map(
+          p => Math.hypot(...p.map((v, z) => v - palette[m][z])) < COLOR.lineDiff || L(p) < L(palette[m]),
+        );
+      for (let i = 0; i < N; i++) if (ink[i] && near[colorAt[i]]) colorAt[i] = m;
     }
     // 小さな色の島をまわりの色に混ぜる
     const seen = new Uint8Array(N);
     for (let i = 0; i < N; i++)
       if (mask[i] && !seen[i]) {
         const c = [i],
-          v = qi[i],
+          v = colorAt[i],
           cnt = {};
         seen[i] = 1;
         for (let k = 0; k < c.length; k++) {
           const p = c[k];
           for (const j of [p - 1, p + 1, p - W, p + W])
             if (j >= 0 && j < N && mask[j]) {
-              if (qi[j] !== v) cnt[qi[j]] = (cnt[qi[j]] || 0) + 1;
+              if (colorAt[j] !== v) cnt[colorAt[j]] = (cnt[colorAt[j]] || 0) + 1;
               else if (!seen[j]) {
                 seen[j] = 1;
                 c.push(j);
               }
             }
         }
-        if (c.length < 14) {
-          const far = q => Math.hypot(...pal[v].map((t, z) => t - pal[q][z])),
+        if (c.length < COLOR.island) {
+          const far = q => Math.hypot(...palette[v].map((t, z) => t - palette[q][z])),
             b = Object.entries(cnt).sort((a, b) => far(a[0]) - far(b[0]) || b[1] - a[1])[0];
-          if (b) for (const p of c) qi[p] = +b[0];
+          if (b) for (const p of c) colorAt[p] = +b[0];
         }
       }
   }
@@ -1455,55 +1587,55 @@ function makeWalker({ cfg, mk }) {
     const N = W * H;
     parts = [];
     // 太ももの後ろの胴体：足が動いてもすき間が出ないよう、中の線を消して塗っておく。外側の輪郭は足のほうに任せる
-    const qb = qi.slice();
+    const qb = colorAt.slice();
     {
-      const c = new Int32Array(pal.length);
-      for (let i = 0; i < N; i++) if (under[i] && under[i] < 3 && !ink[i]) c[qi[i]]++;
+      const c = new Int32Array(palette.length);
+      for (let i = 0; i < N; i++) if (under[i] && under[i] < UNDER_HIP && !ink[i]) c[colorAt[i]]++;
       const m = c.indexOf(Math.max(...c)),
-        c2 = new Int32Array(pal.length);
-      for (let i = 0; i < N; i++) if (ink[i] && lab[i] === 0) c2[qi[i]]++;
+        c2 = new Int32Array(palette.length);
+      for (let i = 0; i < N; i++) if (ink[i] && lab[i] === BODY) c2[colorAt[i]]++;
       const dark = c2.indexOf(Math.max(...c2));
       for (let y = 0; y < H; y++)
         for (let x = 0; x < W; x++) {
           const i = y * W + x;
           if (under[i]) {
             if (!keep[i] && (x < 14 || x > W - 15 || !mask[i - 13] || !mask[i + 13])) {
-              if (under[i] !== 3) under[i] = 0;
-            } else if (under[i] === 2) qb[i] = dark;
-            else if (under[i] < 3 && uc[i] < 255) qb[i] = uc[i];
+              if (under[i] !== UNDER_HIP) under[i] = 0;
+            } else if (under[i] === UNDER_LINE) qb[i] = dark;
+            else if (under[i] < UNDER_HIP && underColor[i] < NO_COLOR) qb[i] = underColor[i];
             else if (ink[i]) qb[i] = m;
           }
         }
-      for (const [x, y] of seam)
+      for (const [x, y] of seams)
         for (let q = 0; q < 4; q++) {
           const i = (y - q) * W + x;
-          if (lab[i] === 0) qb[i] = dark;
+          if (lab[i] === BODY) qb[i] = dark;
         }
     }
-    for (const k of [0, 1, 2, ...drawnLegs()]) {
+    for (const k of [BODY, HEAD, TAIL, ...drawnLegs()]) {
       const m = new Uint8Array(N);
       let any = 0;
       for (let i = 0; i < N; i++)
-        if (lab[i] === k || (!k && under[i] && ov[i] !== ERASE)) {
+        if (lab[i] === k || (k === BODY && under[i] && ov[i] !== ERASE)) {
           m[i] = 1;
           any = 1;
         }
       if (!any) continue;
-      if (!k)
+      if (k === BODY)
         for (let t = 0; t < 6; t++) {
           const a = m.slice();
           for (let i = W; i < N - W; i++)
-            if (!a[i] && ink[i] && lab[i] === 1 && (a[i - 1] || a[i + 1] || a[i - W] || a[i + W])) m[i] = 1;
+            if (!a[i] && ink[i] && lab[i] === HEAD && (a[i - 1] || a[i + 1] || a[i - W] || a[i + W])) m[i] = 1;
         }
-      let q = k ? qi : qb;
+      let q = k === BODY ? qb : colorAt;
       const ext = farTop[k];
       if (ext) {
-        q = qi.slice();
+        q = colorAt.slice();
         const xr = ext.ax(ext.yr),
           row = [];
         for (let o = -ext.lo; o <= ext.hi; o++) {
           const i = ext.yr * W + xr + o;
-          row.push(xr + o >= 0 && xr + o < W && (lab[i] === k || (ink[i] && mask[i])) ? qi[i] : -1);
+          row.push(xr + o >= 0 && xr + o < W && (lab[i] === k || (ink[i] && mask[i])) ? colorAt[i] : -1);
         }
         // 断面の抜けは、となりの色で埋める
         const A = row.findIndex(v => v >= 0),
@@ -1521,11 +1653,11 @@ function makeWalker({ cfg, mk }) {
       }
       if (ext) {
         // 手前の足に隠れた部分を、見えている形の外周に沿って補い、輪郭を付ける
-        const near = l => l > 2 && l < 7 && l !== k,
+        const near = l => isLeg(l) && l !== k,
           L = [],
           R = [],
-          col = new Int32Array(pal.length),
-          ic = new Int32Array(pal.length);
+          col = new Int32Array(palette.length),
+          ic = new Int32Array(palette.length);
         for (let y = ext.yr; y < H; y++) {
           let p = -1,
             e = -1;
@@ -1534,7 +1666,7 @@ function makeWalker({ cfg, mk }) {
             if (lab[i] === k) {
               if (p < 0) p = x;
               e = x;
-              if (!ink[i]) col[qi[i]]++;
+              if (!ink[i]) col[colorAt[i]]++;
             }
           }
           if (p >= 0) {
@@ -1542,7 +1674,7 @@ function makeWalker({ cfg, mk }) {
             R.push([e, y]);
           }
         }
-        for (let i = 0; i < N; i++) if (ink[i]) ic[qi[i]]++;
+        for (let i = 0; i < N; i++) if (ink[i]) ic[colorAt[i]]++;
         const own = col.indexOf(Math.max(...col)),
           dk = ic.indexOf(Math.max(...ic));
         if (L.length > 4) {
@@ -1578,26 +1710,26 @@ function makeWalker({ cfg, mk }) {
               const i = y * W + x;
               if (!w[i]) continue;
               let edge = false;
-              for (let z = 1; z < 5 && !edge; z++)
+              for (let z = 1; z < SHAPE.outline && !edge; z++)
                 for (const o of [-z, z, -z * W, z * W])
                   if (!w[i + o] && (near(lab[i + o]) || near(lab[i + 2 * o]))) edge = true;
               if (edge) q[i] = dk;
             }
           // 奥の足の太さは、手前の足より少し細い程度にそろえる。足りない分は、手前の足に隠れている側へ広げる
-          if (k === 4 || k === 6) {
+          if (isFar(k)) {
             const wn = [];
             for (let y = ext.yr; y < H; y++) {
               let p = -1,
                 e = -1;
               for (let x = 0; x < W; x++)
-                if (lab[y * W + x] === k - 1) {
+                if (lab[y * W + x] === nearOf(k)) {
                   if (p < 0) p = x;
                   e = x;
                 }
               if (p >= 0) wn.push(e - p + 1);
             }
             const wf = L.map((v, i) => R[i][0] - v[0] + 1),
-              need = Math.round(med(wn) * 0.9 - med(wf)),
+              need = Math.round(median(wn) * SHAPE.farWidth - median(wf)),
               hid = s =>
                 (s < 0 ? L : R).filter(([x, y]) => {
                   for (let z = 1; z < 9; z++) if (near(lab[y * W + x + s * z])) return true;
@@ -1608,7 +1740,7 @@ function makeWalker({ cfg, mk }) {
             if (need > 2 && Math.max(hl, hr) > 0.4) {
               const inn = sd < 0 ? L : R,
                 out = sd < 0 ? R : L,
-                E0 = med(inn.map(v => v[0])),
+                E0 = median(inn.map(v => v[0])),
                 oM = sd < 0 ? Math.max(...out.map(v => v[0])) : Math.min(...out.map(v => v[0])),
                 add = new Uint8Array(N);
               const last = L[L.length - 1][1],
@@ -1637,7 +1769,7 @@ function makeWalker({ cfg, mk }) {
               const f = m.slice();
               for (let i = W * 5; i < N - W * 5; i++)
                 if (add[i])
-                  for (let z = 1; z < 5; z++)
+                  for (let z = 1; z < SHAPE.outline; z++)
                     if (!f[i + sd * z] || !f[i + z * W]) {
                       q[i] = dk;
                       break;
@@ -1653,19 +1785,21 @@ function makeWalker({ cfg, mk }) {
           d = (i % W) - e.ax(y);
         return d >= -e.lo(y) && d <= e.hi(y);
       };
-      const front = k === 3 || k === 5 || !!ext;
-      if (k)
-        for (let t = 0; t < 7; t++) {
+      const front = k === FRONT_NEAR || k === HIND_NEAR || !!ext;
+      // つなぎ目を少し重ねる
+      if (k !== BODY)
+        for (let t = 0; t < SHAPE.overlap; t++) {
           const a = m.slice();
           for (let i = W; i < N - W; i++)
             if (
               !a[i] &&
-              ((lab[i] === 0 && !(front && J[k].cy)) ||
-                (t < 4 && !ext && ink[i] && k > 2 && lab[i] > 2 && lab[i] < 7 && inLeg(k, i))) &&
+              ((lab[i] === BODY && !(front && J[k].cy)) ||
+                (t < SHAPE.lineOverlap && !ext && ink[i] && k > TAIL && isLeg(lab[i]) && inLeg(k, i))) &&
               (a[i - 1] || a[i + 1] || a[i - W] || a[i + W])
             )
               m[i] = 1;
-        } // つなぎ目を少し重ねる
+        }
+      // 離れた小さな切れ端は描かない
       {
         const seen = new Uint8Array(N);
         for (let i = W; i < N - W; i++)
@@ -1680,11 +1814,11 @@ function makeWalker({ cfg, mk }) {
                   c.push(j);
                 }
             }
-            if (c.length < 40 && k !== 1) for (const p of c) m[p] = 0;
+            if (c.length < SHAPE.scrap && k !== HEAD) for (const p of c) m[p] = 0;
           }
-      } // 離れた小さな切れ端は描かない
+      }
       const paths = [];
-      for (let c = 0; c < pal.length; c++) {
+      for (let c = 0; c < palette.length; c++) {
         const z = new Uint8Array(N);
         let n = 0;
         for (let i = 0; i < N; i++)
@@ -1692,7 +1826,7 @@ function makeWalker({ cfg, mk }) {
             z[i] = 1;
             n++;
           }
-        if (n > 3) {
+        if (n > SHAPE.minFill) {
           const l = trace(z);
           if (l.length) paths.push({ c, l });
         }
@@ -1702,49 +1836,68 @@ function makeWalker({ cfg, mk }) {
   }
 
   /* ---- 歩行 ---- */
-  const G = {
+  // 歩き方。off は、足ごとの動き始めのずれ（1で、全部の足がひとめぐりする分）
+  //   firm: ひざを曲げる代わりに、足を縮める度合い　duty: 足が地面についている割合　bob: 体の上下　fr: ひとめぐりのあいだに体が上下する回数
+  //   pitch: 体の傾き　nod: 頭の振り
+  const GAITS = {
     walk: {
       firm: 0.4,
       duty: 0.65,
-      off: { 5: 0, 3: 0.75, 6: 0.5, 4: 0.25 },
+      off: { [HIND_NEAR]: 0, [FRONT_NEAR]: 0.75, [HIND_FAR]: 0.5, [FRONT_FAR]: 0.25 },
       bob: 0.025,
       fr: 2,
       pitch: 0.012,
       nod: 0.05,
     },
-    trot: { firm: 0.35, duty: 0.5, off: { 5: 0, 4: 0, 6: 0.5, 3: 0.5 }, bob: 0.06, fr: 2, pitch: 0, nod: 0.03 },
-    run: { firm: 0.7, duty: 0.36, off: { 5: 0, 6: 0.1, 3: 0.5, 4: 0.6 }, bob: 0.08, fr: 1, pitch: 0.06, nod: 0.06 },
+    trot: {
+      firm: 0.35,
+      duty: 0.5,
+      off: { [HIND_NEAR]: 0, [FRONT_FAR]: 0, [HIND_FAR]: 0.5, [FRONT_NEAR]: 0.5 },
+      bob: 0.06,
+      fr: 2,
+      pitch: 0,
+      nod: 0.03,
+    },
+    run: {
+      firm: 0.7,
+      duty: 0.36,
+      off: { [HIND_NEAR]: 0, [HIND_FAR]: 0.1, [FRONT_NEAR]: 0.5, [FRONT_FAR]: 0.6 },
+      bob: 0.08,
+      fr: 1,
+      pitch: 0.06,
+      nod: 0.06,
+    },
   };
-  const ss = (a, b, x) => {
+  const smooth = (a, b, x) => {
     const t = Math.max(0, Math.min(1, (x - a) / (b - a || 1)));
     return t * t * (3 - 2 * t);
   };
-  const rot = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
-  const len = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+  const rotate = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+  const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
   function footPos(t, g, stride, lift) {
     const p = ((t % 1) + 1) % 1;
     if (p < g.duty) return { x: stride * (0.5 - p / g.duty), y: 0, s: 0 };
     const s = (p - g.duty) / (1 - g.duty);
-    return { x: stride * (ss(0, 1, s) - 0.5), y: -lift * Math.sin(Math.PI * s), s: Math.sin(Math.PI * s) };
+    return { x: stride * (smooth(0, 1, s) - 0.5), y: -lift * Math.sin(Math.PI * s), s: Math.sin(Math.PI * s) };
   }
   function pose(t) {
-    const g = G[cfg.gait],
+    const g = GAITS[cfg.gait],
       d = dirOf(),
       T = Math.PI * 2,
       legs = drawnLegs();
-    const L = legs.reduce((s, k) => s + len(J[k].h, J[k].k) + len(J[k].k, J[k].f), 0) / legs.length;
+    const L = legs.reduce((s, k) => s + distance(J[k].h, J[k].k) + distance(J[k].k, J[k].f), 0) / legs.length;
     // 足の太さは全部の足の平均で判断し、太く短い足は動きの大きさに上限を設ける（つけ根がくびれないように）
     const fat = Math.max(
         0,
         Math.min(
           1,
-          (legs.reduce((s, k) => s + ((J[k].w || 0) * 2) / (len(J[k].h, J[k].k) + len(J[k].k, J[k].f)), 0) /
+          (legs.reduce((s, k) => s + ((J[k].w || 0) * 2) / (distance(J[k].h, J[k].k) + distance(J[k].k, J[k].f)), 0) /
             legs.length -
             0.35) /
             0.22,
         ),
       ),
-      chub = ss(0.4, 0.9, fat);
+      chub = smooth(0.4, 0.9, fat);
     const room = Math.min(
         ...legs
           .map(k => {
@@ -1759,46 +1912,46 @@ function makeWalker({ cfg, mk }) {
       stride = soft(cap((L * cfg.stride) / 100, room * 1.25), L * 1.05),
       lift = cap((L * cfg.lift) / 100, room * 0.36),
       b = (cfg.bob / 100) * (1 - chub * 0.45);
-    const cx = (J[3].h.x + J[5].h.x) / 2,
-      cy = (J[3].h.y + J[5].h.y) / 2 - L * 0.3,
+    const cx = (J[FRONT_NEAR].h.x + J[HIND_NEAR].h.x) / 2,
+      cy = (J[FRONT_NEAR].h.y + J[HIND_NEAR].h.y) / 2 - L * 0.3,
       py = -Math.cos(T * g.fr * (t - 0.05)) * g.bob * L * b,
       pa = Math.sin(T * t) * g.pitch * b * d;
     const B = (x, y) => {
-      const r = rot(x - cx, y - cy, pa);
+      const r = rotate(x - cx, y - cy, pa);
       return [r[0] + cx, r[1] + cy + py];
     };
     const leg = k => {
-      const twin = two() && (k === 4 || k === 6),
-        j = J[twin ? k - 1 : k],
-        ox = twin ? d * L * (k === 4 ? -0.13 : 0.13) : 0,
+      const twin = onlyTwoLegs() && isFar(k),
+        j = J[twin ? nearOf(k) : k],
+        ox = twin ? d * L * (k === FRONT_FAR ? -0.13 : 0.13) : 0,
         oy = twin ? -L * 0.05 : 0,
         fp = footPos(t + g.off[k], g, stride, lift);
       const Hn = B(j.h.x, j.h.y),
         F = [j.f.x + d * fp.x, j.f.y + fp.y],
-        l1 = len(j.h, j.k) || 1,
-        l2 = len(j.k, j.f) || 1;
+        l1 = distance(j.h, j.k) || 1,
+        l2 = distance(j.k, j.f) || 1;
       const vx = F[0] - Hn[0],
         vy = F[1] - Hn[1],
         D = Math.hypot(vx, vy) || 1,
         s0 = D / ((l1 + l2) * 0.999),
-        s = s0 >= 1 ? s0 : 1 + (Math.max(0.55, s0) - 1) * Math.max(fat, G[cfg.gait].firm),
+        s = s0 >= 1 ? s0 : 1 + (Math.max(0.55, s0) - 1) * Math.max(fat, GAITS[cfg.gait].firm),
         a = l1 * s,
         c = l2 * s;
       const cr = ((j.f.x - j.h.x) * (j.k.y - j.h.y) - (j.f.y - j.h.y) * (j.k.x - j.h.x)) / (l1 + l2) ** 2;
-      const bend = Math.abs(cr) > 0.03 ? Math.sign(cr) : (k < 5 ? -1 : 1) * d; // 前足は前、後ろ足は後ろへ曲げる
+      const bend = Math.abs(cr) > 0.03 ? Math.sign(cr) : (isFront(k) ? -1 : 1) * d; // 前足は前、後ろ足は後ろへ曲げる
       const A = Math.atan2(vy, vx) + bend * Math.acos(Math.max(-1, Math.min(1, (a * a + D * D - c * c) / (2 * a * D))));
       const Kn = [Hn[0] + Math.cos(A) * a, Hn[1] + Math.sin(A) * a],
         A2 = Math.atan2(F[1] - Kn[1], F[0] - Kn[0]);
       const r1 = Math.atan2(j.k.y - j.h.y, j.k.x - j.h.x),
         r2 = Math.atan2(j.f.y - j.k.y, j.f.x - j.k.x),
         q = 0.35 * Math.min(l1, l2);
-      const ux = (j.f.x - j.h.x) / len(j.h, j.f),
-        uy = (j.f.y - j.h.y) / len(j.h, j.f),
+      const ux = (j.f.x - j.h.x) / distance(j.h, j.f),
+        uy = (j.f.y - j.h.y) / distance(j.h, j.f),
         toe = d * 0.35 * fp.s;
       const bone = (px, py, o, r, A, O) => {
-        const v = rot(px - o.x, py - o.y, -r);
+        const v = rotate(px - o.x, py - o.y, -r);
         v[0] *= s;
-        const z = rot(v[0], v[1], A);
+        const z = rotate(v[0], v[1], A);
         return [O[0] + z[0], O[1] + z[1]];
       };
       const mix = (p, q, w) => [p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w];
@@ -1810,14 +1963,14 @@ function makeWalker({ cfg, mk }) {
         p = mix(
           p,
           bone(x, y, j.h, r1, A, Hn),
-          ss(0, l1 * (0.5 + 0.35 * G[cfg.gait].firm), (x - j.h.x) * Math.cos(r1) + (y - j.h.y) * Math.sin(r1)),
+          smooth(0, l1 * (0.5 + 0.35 * GAITS[cfg.gait].firm), (x - j.h.x) * Math.cos(r1) + (y - j.h.y) * Math.sin(r1)),
         );
-        p = mix(p, bone(x, y, j.k, r2, A2, Kn), ss(-q, q, (x - j.k.x) * ux + (y - j.k.y) * uy));
-        const f = rot(x - j.f.x, y - j.f.y, toe);
-        p = mix(p, [F[0] + f[0], F[1] + f[1]], ss(-q, 0, (x - j.f.x) * ux + (y - j.f.y) * uy));
+        p = mix(p, bone(x, y, j.k, r2, A2, Kn), smooth(-q, q, (x - j.k.x) * ux + (y - j.k.y) * uy));
+        const f = rotate(x - j.f.x, y - j.f.y, toe);
+        p = mix(p, [F[0] + f[0], F[1] + f[1]], smooth(-q, 0, (x - j.f.x) * ux + (y - j.f.y) * uy));
         if (slide) {
           const u = Math.max(0, Math.min(1, (y - j.h.y) / (y1 - j.h.y || 1))),
-            e = u * 0.55 + ss(0, 1, u) * 0.45;
+            e = u * 0.55 + smooth(0, 1, u) * 0.45;
           // 斜めにずらした分だけ横に太らせ、見た目の太さを保つ
           const H1 = Math.max(6, y1 - j.h.y + F[1] - j.f.y - py),
             sl =
@@ -1837,12 +1990,12 @@ function makeWalker({ cfg, mk }) {
       };
     };
     const swing = (o, e, ang, R) => {
-      const l = len(o, e) || 1,
+      const l = distance(o, e) || 1,
         ux = (e.x - o.x) / l,
         uy = (e.y - o.y) / l;
       return (x, y) => {
         const u = ((x - o.x) * ux + (y - o.y) * uy) / l,
-          r = rot(x - o.x, y - o.y, ang(Math.max(0, u)) * ss(0, R, u));
+          r = rotate(x - o.x, y - o.y, ang(Math.max(0, u)) * smooth(0, R, u));
         return B(o.x + r[0], o.y + r[1]);
       };
     };
@@ -1850,11 +2003,11 @@ function makeWalker({ cfg, mk }) {
       stride,
       duty: g.duty,
       fn: k =>
-        k === 0
+        k === BODY
           ? B
-          : k === 1
+          : k === HEAD
             ? swing(J.neck, J.head, () => d * g.nod * b * Math.sin(T * g.fr * t - 0.9), 0.5)
-            : k === 2
+            : k === TAIL
               ? swing(
                   J.tail,
                   J.tip,
@@ -1884,20 +2037,23 @@ function makeWalker({ cfg, mk }) {
       amp = cfg.boil / 10,
       raw = [];
     box = [1e9, 1e9, -1e9, -1e9];
+    // 奥にあるものから順に重ねる
+    const nears = [HIND_NEAR, FRONT_NEAR],
+      order = [FRONT_FAR, HIND_FAR, ...nears.filter(k => back[k]), TAIL, BODY, ...nears.filter(k => !back[k]), HEAD];
     let P;
     for (let i = 0; i < n; i++) {
       P = pose(i / n);
       const v = (i % 3) * 2.1,
         out = [];
-      for (const k of [4, 6, ...[5, 3].filter(k => back[k]), 2, 0, ...[5, 3].filter(k => !back[k]), 1]) {
-        const twin = two() && (k === 4 || k === 6),
-          part = parts.find(p => p.k === (twin ? k - 1 : k));
+      for (const k of order) {
+        const twin = onlyTwoLegs() && isFar(k),
+          part = parts.find(p => p.k === (twin ? nearOf(k) : k));
         if (!part) continue;
         const f = P.fn(k);
         out.push({
           k,
           paths: part.paths.map(q => ({
-            fill: hex(pal[q.c], twin ? 0.78 : 1),
+            fill: hex(palette[q.c], twin ? 0.78 : 1),
             l: q.l.map(l =>
               l.map(([x, y]) => {
                 const p = f(x, y);
@@ -2014,6 +2170,7 @@ function makeWalker({ cfg, mk }) {
     }, // 絵が見つからなかったか
   };
 }
+makeWalker.PART = { BODY: 0, HEAD: 1, TAIL: 2, FRONT_NEAR: 3, FRONT_FAR: 4, HIND_NEAR: 5, HIND_FAR: 6 };
 makeWalker.defaults = () => ({
   cut: true,
   tol: 38,
@@ -2034,6 +2191,8 @@ makeWalker.defaults = () => ({
 <script>
 {
   const $ = i => document.getElementById(i);
+  const { BODY, HEAD, TAIL } = makeWalker.PART;
+  // パーツの名前と色。makeWalker.PART の番号の順
   const PARTS = [
     ['胴体', '#f5a623'],
     ['頭', '#e0457b'],
@@ -2045,7 +2204,7 @@ makeWalker.defaults = () => ({
   ];
   let mode = 'j',
     sel = null,
-    brush = 0,
+    brush = BODY,
     gait = 'walk',
     playing = true,
     cur = 0,
@@ -2150,10 +2309,10 @@ makeWalker.defaults = () => ({
   let base;
   const joints = () => {
     const o = [
-      ['neck', '首のつけ根', 1],
-      ['head', '頭の中心', 1],
+      ['neck', '首のつけ根', HEAD],
+      ['head', '頭の中心', HEAD],
     ];
-    if ($('tail').checked) o.push(['tail', 'しっぽのつけ根', 2], ['tip', 'しっぽの先', 2]);
+    if ($('tail').checked) o.push(['tail', 'しっぽのつけ根', TAIL], ['tip', 'しっぽの先', TAIL]);
     for (const k of drawnLegs())
       o.push(
         [k + '.h', PARTS[k][0] + 'のつけ根', k],
@@ -2210,8 +2369,8 @@ makeWalker.defaults = () => ({
         cx.stroke();
       }
     };
-    ln([A.J.neck, A.J.head], PARTS[1][1]);
-    if ($('tail').checked) ln([A.J.tail, A.J.tip], PARTS[2][1]);
+    ln([A.J.neck, A.J.head], PARTS[HEAD][1]);
+    if ($('tail').checked) ln([A.J.tail, A.J.tip], PARTS[TAIL][1]);
     for (const k of drawnLegs()) ln([A.J[k].h, A.J[k].k, A.J[k].f], PARTS[k][1]);
     const u = 1 / (Math.min(cv.clientWidth / A.W, cv.clientHeight / A.H) || 1),
       tg = targets(),
@@ -2529,8 +2688,8 @@ makeWalker.defaults = () => ({
     setMode('p');
   };
   function swatches() {
-    const l = [0, 1, 2, ...drawnLegs()];
-    if (brush !== ERASE && !l.includes(brush)) brush = 0;
+    const l = [BODY, HEAD, TAIL, ...drawnLegs()];
+    if (brush !== ERASE && !l.includes(brush)) brush = BODY;
     $('sws').innerHTML = [...l.map(k => [k, ...PARTS[k]]), [ERASE, '消す', '#fff']]
       .map(
         ([k, n, c]) =>
