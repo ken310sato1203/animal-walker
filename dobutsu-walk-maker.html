@@ -92,14 +92,14 @@ details{border-top:2px solid var(--line);padding-top:8px}summary{cursor:pointer;
 <main class="w" id="work">
   <section>
     <h2>歩き方を決める</h2>
-    <div class="row" id="gaits"><button data-g="walk" aria-pressed="true">歩く</button><button data-g="trot" aria-pressed="false">小走り</button><button data-g="run" aria-pressed="false">走る</button></div>
-    <label class="f" for="stride"><span>歩幅</span><input id="stride" type="range" min="20" max="120" value="65"><output></output></label>
-    <label class="f" for="lift"><span>足の上がり</span><input id="lift" type="range" min="0" max="50" value="20"><output></output></label>
+    <div class="row" id="gaits"></div>
+    <label class="f" for="stride"><span>歩幅</span><input id="stride" type="range" min="20" max="120"><output></output></label>
+    <label class="f" for="lift"><span>足の上がり</span><input id="lift" type="range" min="0" max="50"><output></output></label>
     <label class="f" for="bob"><span>体のはずみ</span><input id="bob" type="range" min="0" max="200" value="100"><output></output></label>
     <label class="f" for="tailA"><span>しっぽの上げ下げ</span><input id="tailA" type="range" min="-120" max="60" step="5" value="0"><output></output></label>
     <label class="f" for="boil"><span>線のゆれ</span><input id="boil" type="range" min="0" max="30" value="8"><output></output></label>
     <label class="f" for="n"><span>コマ数</span><input id="n" type="range" min="4" max="16" step="2" value="8"><output></output></label>
-    <label class="f" for="fps"><span>1秒のコマ数</span><input id="fps" type="range" min="3" max="20" value="10"><output></output></label>
+    <label class="f" for="fps"><span>1秒のコマ数</span><input id="fps" type="range" min="3" max="20"><output></output></label>
   </section>
   <section>
     <h2>Scratch用に保存する</h2>
@@ -1834,38 +1834,6 @@ function makeWalker({ cfg, mk }) {
   }
 
   /* ---- 歩行 ---- */
-  // 歩き方。off は、足ごとの動き始めのずれ（1で、全部の足がひとめぐりする分）
-  //   firm: ひざを曲げる代わりに、足を縮める度合い　duty: 足が地面についている割合　bob: 体の上下　fr: ひとめぐりのあいだに体が上下する回数
-  //   pitch: 体の傾き　nod: 頭の振り
-  const GAITS = {
-    walk: {
-      firm: 0.4,
-      duty: 0.65,
-      off: { [HIND_NEAR]: 0, [FRONT_NEAR]: 0.75, [HIND_FAR]: 0.5, [FRONT_FAR]: 0.25 },
-      bob: 0.025,
-      fr: 2,
-      pitch: 0.012,
-      nod: 0.05,
-    },
-    trot: {
-      firm: 0.35,
-      duty: 0.5,
-      off: { [HIND_NEAR]: 0, [FRONT_FAR]: 0, [HIND_FAR]: 0.5, [FRONT_NEAR]: 0.5 },
-      bob: 0.06,
-      fr: 2,
-      pitch: 0,
-      nod: 0.03,
-    },
-    run: {
-      firm: 0.7,
-      duty: 0.36,
-      off: { [HIND_NEAR]: 0, [HIND_FAR]: 0.1, [FRONT_NEAR]: 0.5, [FRONT_FAR]: 0.6 },
-      bob: 0.08,
-      fr: 1,
-      pitch: 0.06,
-      nod: 0.06,
-    },
-  };
   const smooth = (a, b, x) => {
     const t = Math.max(0, Math.min(1, (x - a) / (b - a || 1)));
     return t * t * (3 - 2 * t);
@@ -2024,7 +1992,7 @@ function makeWalker({ cfg, mk }) {
   }
   // 時刻 t (0〜1) の姿勢。fn(k) は、パーツ k の点を動かす関数を返す
   function pose(t) {
-    const g = GAITS[cfg.gait],
+    const g = makeWalker.GAITS[cfg.gait],
       d = dirOf(),
       size = motionSize(),
       body = swayBody(t, g, d, size);
@@ -2192,27 +2160,80 @@ function makeWalker({ cfg, mk }) {
   };
 }
 makeWalker.PART = { BODY: 0, HEAD: 1, TAIL: 2, FRONT_NEAR: 3, FRONT_FAR: 4, HIND_NEAR: 5, HIND_FAR: 6 };
-makeWalker.defaults = () => ({
-  cut: true,
-  tol: 38,
-  gap: 2,
-  cols: 10,
-  legs: 4,
-  tail: true,
-  gait: 'walk',
-  stride: 65,
-  lift: 20,
-  bob: 100,
-  tailA: 0,
-  boil: 8,
-  n: 8,
-  size: 200,
-});
+/* ---- 歩き方の一覧 ----
+   歩き方を足すときは、ここに1件加える。ボタンは、この順に並び、最初のものが選ばれた状態で始まる。
+   名前（walk など）は、保存するコスチュームの名前にも使うので、半角の英字にする
+
+     label: ボタンに出す名前
+     start: 選んだときに入れる、画面の欄の値（stride: 歩幅　lift: 足の上がり　fps: 1秒のコマ数）
+     firm: ひざを曲げる代わりに、足を縮める度合い
+     duty: 足が地面についている割合
+     off: 足ごとの動き始めのずれ（1で、全部の足がひとめぐりする分）
+     bob: 体の上下　fr: ひとめぐりのあいだに体が上下する回数
+     pitch: 体の傾き　nod: 頭の振り */
+function listGaits({ FRONT_NEAR, FRONT_FAR, HIND_NEAR, HIND_FAR }) {
+  return {
+    walk: {
+      label: '歩く',
+      start: { stride: 65, lift: 20, fps: 10 },
+      firm: 0.4,
+      duty: 0.65,
+      off: { [HIND_NEAR]: 0, [FRONT_NEAR]: 0.75, [HIND_FAR]: 0.5, [FRONT_FAR]: 0.25 },
+      bob: 0.025,
+      fr: 2,
+      pitch: 0.012,
+      nod: 0.05,
+    },
+    trot: {
+      label: '小走り',
+      start: { stride: 80, lift: 26, fps: 12 },
+      firm: 0.35,
+      duty: 0.5,
+      off: { [HIND_NEAR]: 0, [FRONT_FAR]: 0, [HIND_FAR]: 0.5, [FRONT_NEAR]: 0.5 },
+      bob: 0.06,
+      fr: 2,
+      pitch: 0,
+      nod: 0.03,
+    },
+    run: {
+      label: '走る',
+      start: { stride: 92, lift: 28, fps: 14 },
+      firm: 0.7,
+      duty: 0.36,
+      off: { [HIND_NEAR]: 0, [HIND_FAR]: 0.1, [FRONT_NEAR]: 0.5, [FRONT_FAR]: 0.6 },
+      bob: 0.08,
+      fr: 1,
+      pitch: 0.06,
+      nod: 0.06,
+    },
+  };
+}
+makeWalker.GAITS = listGaits(makeWalker.PART);
+makeWalker.defaults = () => {
+  const [gait, { start }] = Object.entries(makeWalker.GAITS)[0];
+  return {
+    cut: true,
+    tol: 38,
+    gap: 2,
+    cols: 10,
+    legs: 4,
+    tail: true,
+    gait,
+    stride: start.stride,
+    lift: start.lift,
+    bob: 100,
+    tailA: 0,
+    boil: 8,
+    n: 8,
+    size: 200,
+  };
+};
 </script>
 <script>
 {
   const $ = i => document.getElementById(i);
-  const { BODY, HEAD, TAIL } = makeWalker.PART;
+  const { GAITS } = makeWalker,
+    { BODY, HEAD, TAIL } = makeWalker.PART;
   // パーツの名前と色。makeWalker.PART の番号の順
   const PARTS = [
     ['胴体', '#f5a623'],
@@ -2226,7 +2247,7 @@ makeWalker.defaults = () => ({
   let mode = 'j',
     sel = null,
     brush = BODY,
-    gait = 'walk',
+    gait = Object.keys(GAITS)[0],
     playing = true,
     cur = 0,
     hist = [];
@@ -2777,14 +2798,17 @@ makeWalker.defaults = () => ({
     if (e.target.type === 'range') outs();
     if (['stride', 'lift', 'bob', 'tailA', 'boil', 'n', 'size'].includes(e.target.id)) render();
   });
+  for (const [g, { label }] of Object.entries(GAITS)) {
+    const b = document.createElement('button');
+    b.dataset.g = g;
+    b.textContent = label;
+    $('gaits').append(b);
+  }
+  // 歩き方を選ぶ。keep なら、歩幅などの欄は今の値のままにする
   const setGait = (g, keep) => {
     gait = g;
     document.querySelectorAll('#gaits button').forEach(b => b.setAttribute('aria-pressed', b.dataset.g === g));
-    if (!keep) {
-      $('stride').value = { walk: 65, trot: 80, run: 92 }[g];
-      $('lift').value = { walk: 20, trot: 26, run: 28 }[g];
-      $('fps').value = { walk: 10, trot: 12, run: 14 }[g];
-    }
+    if (!keep) for (const [id, v] of Object.entries(GAITS[g].start)) $(id).value = v;
     outs();
   };
   $('gaits').onclick = e => {
@@ -3167,8 +3191,8 @@ makeWalker.defaults = () => ({
   function start(s) {
     if (matchMedia('(prefers-reduced-motion:reduce)').matches) setPlay(false);
     chips();
+    setGait(gait);
     sample(0);
-    outs();
     if (s && s.img) {
       const im = new Image();
       im.onload = () => {

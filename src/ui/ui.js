@@ -1,6 +1,7 @@
 {
   const $ = i => document.getElementById(i);
-  const { BODY, HEAD, TAIL } = makeWalker.PART;
+  const { GAITS } = makeWalker,
+    { BODY, HEAD, TAIL } = makeWalker.PART;
   // パーツの名前と色。makeWalker.PART の番号の順
   const PARTS = [
     ['胴体', '#f5a623'],
@@ -14,7 +15,7 @@
   let mode = 'j',
     sel = null,
     brush = BODY,
-    gait = 'walk',
+    gait = Object.keys(GAITS)[0],
     playing = true,
     cur = 0,
     hist = [];

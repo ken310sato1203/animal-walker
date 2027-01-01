@@ -41,6 +41,7 @@ node tools/build.js
 | 　`segment.js` | パーツ分け |
 | 　`colors.js` | 色の数を減らす |
 | 　`shapes.js` | パーツの形を作る |
+| 　`gaits.js` | 歩き方の一覧。足すときは、一覧に1件加える |
 | 　`walk.js` | 歩行と、全コマのSVG |
 | `src/ui/` | 画面の動き。`ui.js` が、ほかのファイルをまとめる |
 | 　`editor.js` | 関節やぬり分けを直す画面 |
@@ -78,4 +79,4 @@ node tools/motion-test/motion-test.js
 | 線の切れ端 | 体から離れた小さな切れ端がないか。輪郭の線が途切れていないか |
 | おなかの線のずれ | おなかの線が途切れたり、段になったりしていないか。足の線がおなかの線の上に突き出ていないか |
 
-不合格の所は、コマの番号を書き出し、印を付けた画像にします。見本を `src/ui/samples.js` に足すと、その動物も対象になります。合格とする大きさは、`motion-test.js` の `LIMITS` で決めています。
+不合格の所は、コマの番号を書き出し、印を付けた画像にします。見本を `src/ui/samples.js` に、歩き方を `src/walker/gaits.js` に足すと、それも対象になります。合格とする大きさは、`motion-test.js` の `LIMITS` で決めています。

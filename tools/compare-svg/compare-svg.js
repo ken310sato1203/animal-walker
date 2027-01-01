@@ -18,7 +18,6 @@ const { isFresh } = require('../build');
 const ROOT = path.resolve(__dirname, '../..');
 const PAGE = 'dobutsu-walk-maker.html';
 const FOUR_LEGS = path.join(__dirname, 'four-legs.svg');
-const GAITS = { walk: '歩く', trot: '小走り', run: '走る' };
 
 // 画面の操作。描いてある足の数や消し具合など、歩き方以外の分かれ道も通す
 const change = (page, id, value) => page.evaluate(([id, value]) => {
@@ -126,7 +125,9 @@ async function capture(browser, file, [name, open]) {
     await page.goto(pathToFileURL(file).href, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('#frames img', { state: 'attached' });
     await framesAfter(page, () => open(page));
-    for (const [gait, label] of Object.entries(GAITS))
+    const gaits = await page.$$eval('#gaits [data-g]', bs => bs.map(b => [b.dataset.g, b.textContent]));
+    if (!gaits.length) throw new Error('歩き方が見つかりません');
+    for (const [gait, label] of gaits)
       result[`${name}・${label}`] = await framesAfter(page, () => click(page, `#gaits [data-g="${gait}"]`));
     for (const [label, edit] of EDITS) {
       scene = label;

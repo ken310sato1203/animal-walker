@@ -103,19 +103,24 @@ function makeWalker({ cfg, mk }) {
   };
 }
 makeWalker.PART = { BODY: 0, HEAD: 1, TAIL: 2, FRONT_NEAR: 3, FRONT_FAR: 4, HIND_NEAR: 5, HIND_FAR: 6 };
-makeWalker.defaults = () => ({
-  cut: true,
-  tol: 38,
-  gap: 2,
-  cols: 10,
-  legs: 4,
-  tail: true,
-  gait: 'walk',
-  stride: 65,
-  lift: 20,
-  bob: 100,
-  tailA: 0,
-  boil: 8,
-  n: 8,
-  size: 200,
-});
+/* @include walker/gaits.js */
+makeWalker.GAITS = listGaits(makeWalker.PART);
+makeWalker.defaults = () => {
+  const [gait, { start }] = Object.entries(makeWalker.GAITS)[0];
+  return {
+    cut: true,
+    tol: 38,
+    gap: 2,
+    cols: 10,
+    legs: 4,
+    tail: true,
+    gait,
+    stride: start.stride,
+    lift: start.lift,
+    bob: 100,
+    tailA: 0,
+    boil: 8,
+    n: 8,
+    size: 200,
+  };
+};
