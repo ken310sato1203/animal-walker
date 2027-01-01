@@ -316,6 +316,14 @@ window.measureFrame = (walker, svg, still) => {
       add('線の切れ端', '足の枠線からはみ出た', Math.max(...s.map(over)), spot(s));
   }
 
+  // 胴体に残った線が、手前の足の地の色に切られている所。足の枠線とずれると、ここができる。
+  // 大きさは、胴体の線と足の地の色が、足の線をはさまずに接している長さ
+  // 背景や奥の足と接する輪郭が細くなった所は「輪郭の線が途切れた」で見るので、そこから線の太さより離れた所だけを見る
+  const outside = distancesTo(i => top[i] < 0 || top[i] === FRONT_FAR || top[i] === HIND_FAR);
+  for (const k of [FRONT_NEAR, HIND_NEAR])
+    for (const s of islands(i => top[i] === BODY && ink[i] && outside[i] > line && [i - 1, i + 1, i - W, i + W].some(j => top[j] === k && alone[k][j] === 1)))
+      add('線の切れ端', '足の枠線と体の線がずれた', extent(s), spot(s));
+
   /* ---- おなかの線のずれ ---- */
   if (still && !hasBelly) return {};
   if (hasBelly) {
