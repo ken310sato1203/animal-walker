@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- このファイルは src から自動で作られます。直すときは src を直して node tools/build.js を実行してください -->
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -7,6 +8,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Yusei+Magic&family=Zen+Maru+Gothic:wght@500;700&display=swap">
 <style>
+/* ---- 全体 ---- */
 :root{color-scheme:light dark;--bg:light-dark(#fff,#241c18);--ink:light-dark(#2b2019,#fff3dc);--stage:light-dark(#ffc928,#7a5200);--soft:light-dark(#fff1c4,#3a2d24);--line:light-dark(#cdb98c,#75604a);--red:light-dark(#c9321c,#ff8a70);--onred:light-dark(#fff,#2b1009)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -22,10 +24,8 @@ button:disabled{opacity:.45;cursor:default}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-</style>
-</head>
-<body>
-<style>
+
+/* ---- 舞台 ---- */
 #top{background:var(--stage);padding-top:20px}
 #top .row{justify-content:space-between}
 .up{display:inline-flex;align-items:center;position:relative;overflow:hidden}
@@ -34,7 +34,45 @@ button:disabled{opacity:.45;cursor:default}
 #show svg{height:100%;width:100%;display:block}
 #ground{display:block;width:100%;height:26px;border-top:4px solid var(--ink);background:linear-gradient(90deg,var(--ink) 4px,transparent 4px) 0 0/80px 100%;opacity:.85}
 #top.drop{outline:6px dashed var(--red);outline-offset:-10px}
+
+/* ---- 歩き方と保存 ---- */
+#work{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:32px;padding-block:28px 32px}
+#work>section{display:grid;gap:14px;align-content:start}
+#cv{width:100%;max-height:70vh;object-fit:contain;display:block;border:2px solid var(--ink);border-radius:10px;touch-action:none;background:#fff;cursor:grab}
+#cv.paint{cursor:crosshair}
+.sw{display:inline-flex;gap:6px;align-items:center;padding:4px 10px;font-size:14px}
+.sw i{width:14px;height:14px;border-radius:50%;border:1px solid var(--ink)}
+.f{display:grid;grid-template-columns:8.5em 1fr 3.6em;gap:10px;align-items:center;min-height:44px}
+.f output{text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--red);height:32px}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--red)}
+.ck{display:flex;gap:8px;align-items:center;min-height:44px}
+.hint{font-size:14px}
+details{border-top:2px solid var(--line);padding-top:8px}summary{cursor:pointer;font-weight:700;min-height:36px}
+@media(max-width:820px){#work{grid-template-columns:minmax(0,1fr)}}
+
+/* ---- 動きを直す ---- */
+#fixb{border-top:2px solid var(--line);padding-block:18px 32px}
+#fix{border:0;padding:0}
+#fix>summary{font:400 24px/1.3 "Yusei Magic","Zen Maru Gothic","Hiragino Maru Gothic ProN",sans-serif;min-height:44px}
+#fixin{display:grid;gap:14px;padding-top:8px}
+#iss button{font-size:15px}
+#help{background:var(--soft);border-radius:10px;padding:10px 14px;min-height:46px}
+#pair{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;align-items:start}
+#pair>div{display:grid;gap:8px}
+#mini{background:light-dark(#ffc928,#7a5200);border:2px solid var(--ink);border-radius:10px;height:clamp(240px,32vw,400px);padding:12px 12px 0;display:flex;align-items:flex-end}
+#mini svg{width:100%;height:100%;display:block}
+@media(max-width:600px){#pair{grid-template-columns:minmax(0,1fr)}#pv{order:-1;position:sticky;top:0;z-index:2;background:var(--bg);padding-block:6px}#mini{height:150px}}
+
+/* ---- 書き出されるコスチューム ---- */
+#frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+#frames figure{margin:0;background:#fff;color:#2b2019;border-radius:8px;padding:8px;text-align:center;font-size:14px}
+#frames img{width:100%;display:block}
+#strip{background:var(--soft);padding-block:28px 40px}
+#strip .w{display:grid;gap:14px}
 </style>
+</head>
+<body>
 <header id="top">
   <div class="w">
     <div class="row">
@@ -51,22 +89,6 @@ button:disabled{opacity:.45;cursor:default}
   <div id="ground"></div>
 </header>
 
-<style>
-#work{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:32px;padding-block:28px 32px}
-#work>section{display:grid;gap:14px;align-content:start}
-#cv{width:100%;max-height:70vh;object-fit:contain;display:block;border:2px solid var(--ink);border-radius:10px;touch-action:none;background:#fff;cursor:grab}
-#cv.paint{cursor:crosshair}
-.sw{display:inline-flex;gap:6px;align-items:center;padding:4px 10px;font-size:14px}
-.sw i{width:14px;height:14px;border-radius:50%;border:1px solid var(--ink)}
-.f{display:grid;grid-template-columns:8.5em 1fr 3.6em;gap:10px;align-items:center;min-height:44px}
-.f output{text-align:right;font-variant-numeric:tabular-nums}
-input[type=range]{width:100%;accent-color:var(--red);height:32px}
-input[type=checkbox]{width:22px;height:22px;accent-color:var(--red)}
-.ck{display:flex;gap:8px;align-items:center;min-height:44px}
-.hint{font-size:14px}
-details{border-top:2px solid var(--line);padding-top:8px}summary{cursor:pointer;font-weight:700;min-height:36px}
-@media(max-width:820px){#work{grid-template-columns:minmax(0,1fr)}}
-</style>
 <main class="w" id="work">
   <section>
     <h2>歩き方を決める</h2>
@@ -89,19 +111,6 @@ details{border-top:2px solid var(--line);padding-top:8px}summary{cursor:pointer;
     <div class="row" id="samples"><span>見本</span></div>
   </section>
 </main>
-<style>
-#fixb{border-top:2px solid var(--line);padding-block:18px 32px}
-#fix{border:0;padding:0}
-#fix>summary{font:400 24px/1.3 "Yusei Magic","Zen Maru Gothic","Hiragino Maru Gothic ProN",sans-serif;min-height:44px}
-#fixin{display:grid;gap:14px;padding-top:8px}
-#iss button{font-size:15px}
-#help{background:var(--soft);border-radius:10px;padding:10px 14px;min-height:46px}
-#pair{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;align-items:start}
-#pair>div{display:grid;gap:8px}
-#mini{background:light-dark(#ffc928,#7a5200);border:2px solid var(--ink);border-radius:10px;height:clamp(240px,32vw,400px);padding:12px 12px 0;display:flex;align-items:flex-end}
-#mini svg{width:100%;height:100%;display:block}
-@media(max-width:600px){#pair{grid-template-columns:minmax(0,1fr)}#pv{order:-1;position:sticky;top:0;z-index:2;background:var(--bg);padding-block:6px}#mini{height:150px}}
-</style>
 <section class="w" id="fixb">
   <details id="fix">
     <summary>動きがおかしいときに直す</summary>
@@ -146,13 +155,6 @@ details{border-top:2px solid var(--line);padding-top:8px}summary{cursor:pointer;
     </div>
   </details>
 </section>
-<style>
-#frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
-#frames figure{margin:0;background:#fff;color:#2b2019;border-radius:8px;padding:8px;text-align:center;font-size:14px}
-#frames img{width:100%;display:block}
-#strip{background:var(--soft);padding-block:28px 40px}
-#strip .w{display:grid;gap:14px}
-</style>
 <section id="strip"><div class="w"><h2>書き出されるコスチューム</h2><div id="frames"></div><p class="hint">絵はこのブラウザの中だけで処理され、どこにも送信されません。自分で描いた絵か、使ってよい絵を使ってください。</p></div></section>
 
 <script id="walker">
@@ -289,6 +291,93 @@ function makeWalker({ cfg, mk }) {
     stepPx = 0,
     empty = false;
 
+  /* ---- 画素を調べる、共通の道具 ---- */
+  const median = a => (a.length ? [...a].sort((p, q) => p - q)[a.length >> 1] : 0);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  // 人の目で見た明るさ
+  const brightness = (r, g, b) => r * 0.3 + g * 0.59 + b * 0.11;
+  // 画素 i の左、右、上、下。絵の外になるものは -1
+  const around = i => {
+    const x = i % W;
+    return [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W < W * H ? i + W : -1];
+  };
+  // 画素 i の上下左右のどれかが、a の中にあるか
+  const touches = (a, i) => {
+    const x = i % W;
+    return (x && a[i - 1]) || (x < W - 1 && a[i + 1]) || a[i - W] || a[i + W];
+  };
+  // starts から、ok の画素だけを上下左右にたどる。1歩ごとにたどり着いた画素を、歩数の順に並べて返す。
+  // たどった画素は seen に残る。合計が limit に届いたら、そこでやめる
+  function spread(starts, ok, { seen = new Uint8Array(W * H), limit = Infinity } = {}) {
+    const steps = [starts];
+    for (const i of starts) seen[i] = 1;
+    let n = starts.length;
+    for (let k = 0; steps[k].length && n < limit; k++) {
+      const next = [];
+      for (const i of steps[k])
+        for (const j of around(i))
+          if (j >= 0 && !seen[j] && ok(j)) {
+            seen[j] = 1;
+            next.push(j);
+          }
+      n += next.length;
+      steps.push(next);
+    }
+    return steps;
+  }
+  // つながった画素のかたまりごとに f(画素の一覧) を呼ぶ。same(j, i) は、画素 j が画素 i と同じかたまりに入れるか
+  function eachIsland(same, f) {
+    const seen = new Uint8Array(W * H);
+    for (let i = 0; i < W * H; i++) if (!seen[i] && same(i, i)) f(spread([i], j => same(j, i), { seen }).flat());
+  }
+  // ok の画素でいちばん多く使われている色
+  function mostUsedColor(ok) {
+    const n = new Int32Array(palette.length);
+    for (let i = 0; i < W * H; i++) if (ok(i)) n[colorAt[i]]++;
+    return n.indexOf(Math.max(...n));
+  }
+  // 高さ top から下で、パーツ k がある行ごとの { y, left: 左端, right: 右端 }
+  function rowSpans(k, top) {
+    const rows = [];
+    for (let y = top; y < H; y++) {
+      let left = -1,
+        right = -1;
+      for (let x = 0; x < W; x++)
+        if (lab[y * W + x] === k) {
+          if (left < 0) left = x;
+          right = x;
+        }
+      if (left >= 0) rows.push({ y, left, right });
+    }
+    return rows;
+  }
+  // a の中を、外側から r だけ細らせる
+  function erode(a, r) {
+    if (!r) return a;
+    const N = W * H,
+      t = new Uint8Array(N),
+      o = new Uint8Array(N);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        let v = 1;
+        for (let k = -r; k <= r && v; k++) {
+          const u = x + k;
+          if (u >= 0 && u < W && !a[y * W + u]) v = 0;
+        }
+        t[y * W + x] = v;
+      }
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        let v = 1;
+        for (let k = -r; k <= r && v; k++) {
+          const u = y + k;
+          if (u >= 0 && u < H && !t[u * W + x]) v = 0;
+        }
+        o[y * W + x] = v;
+      }
+    return o;
+  }
+
   /* ---- 画像の読み込みと背景消し ---- */
   // 絵を取り込み、背景を消して、関節を判定する
   function load(im, w, h, ox = 0, oy = 0, again = true) {
@@ -379,75 +468,26 @@ function makeWalker({ cfg, mk }) {
         const o = i * 4;
         like[i] = !mask[i] || Math.hypot(src[o] - bg[0], src[o + 1] - bg[1], src[o + 2] - bg[2]) < t ? 1 : 0;
       }
-      let open = erode(like, g),
+      const open = erode(like, g),
         out = new Uint8Array(N),
-        q = [];
-      for (let x = 0; x < W; x++) q.push(x, (H - 1) * W + x);
-      for (let y = 0; y < H; y++) q.push(y * W, y * W + W - 1);
-      for (const i of q) out[i] = 1;
-      while (q.length) {
-        const i = q.pop(),
-          x = i % W;
-        for (const j of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W])
-          if (j >= 0 && j < N && !out[j] && open[j]) {
-            out[j] = 1;
-            q.push(j);
-          }
-      }
+        edge = [];
+      for (let x = 0; x < W; x++) edge.push(x, (H - 1) * W + x);
+      for (let y = 0; y < H; y++) edge.push(y * W, y * W + W - 1);
+      spread(edge, j => open[j], { seen: out });
       for (let k = 0; k < g + 1; k++) {
         const a = out.slice();
-        for (let i = 0; i < N; i++)
-          if (!a[i] && like[i]) {
-            const x = i % W;
-            if ((x && a[i - 1]) || (x < W - 1 && a[i + 1]) || a[i - W] || a[i + W]) out[i] = 1;
-          }
+        for (let i = 0; i < N; i++) if (!a[i] && like[i] && touches(a, i)) out[i] = 1;
       }
       for (let i = 0; i < N; i++) if (out[i]) mask[i] = 0;
     }
     // 小さなゴミを消す
-    const seen = new Uint8Array(N);
-    for (let i = 0; i < N; i++)
-      if (mask[i] && !seen[i]) {
-        const c = [i];
-        seen[i] = 1;
-        for (let k = 0; k < c.length; k++) {
-          const p = c[k],
-            x = p % W;
-          for (const j of [x ? p - 1 : -1, x < W - 1 ? p + 1 : -1, p - W, p + W])
-            if (j >= 0 && j < N && mask[j] && !seen[j]) {
-              seen[j] = 1;
-              c.push(j);
-            }
-        }
+    eachIsland(
+      i => mask[i],
+      c => {
         if (c.length < PICK.speck) for (const p of c) mask[p] = 0;
-      }
+      },
+    );
   }
-  function erode(a, r) {
-    if (!r) return a;
-    const N = W * H,
-      t = new Uint8Array(N),
-      o = new Uint8Array(N);
-    for (let y = 0; y < H; y++)
-      for (let x = 0; x < W; x++) {
-        let v = 1;
-        for (let k = -r; k <= r && v; k++) {
-          const u = x + k;
-          if (u >= 0 && u < W && !a[y * W + u]) v = 0;
-        }
-        t[y * W + x] = v;
-      }
-    for (let y = 0; y < H; y++)
-      for (let x = 0; x < W; x++) {
-        let v = 1;
-        for (let k = -r; k <= r && v; k++) {
-          const u = y + k;
-          if (u >= 0 && u < H && !t[u * W + x]) v = 0;
-        }
-        o[y * W + x] = v;
-      }
-    return o;
-  }
-
   /* ---- 描かれた線を見つける（まわりより暗く、細い部分） ---- */
   let ink,
     inkStrong,
@@ -465,7 +505,7 @@ function makeWalker({ cfg, mk }) {
     let a = new Float32Array(N);
     for (let i = 0; i < N; i++) {
       const o = i * 4;
-      a[i] = mask[i] ? src[o] * 0.3 + src[o + 1] * 0.59 + src[o + 2] * 0.11 : 255;
+      a[i] = mask[i] ? brightness(src[o], src[o + 1], src[o + 2]) : 255;
     }
     const l = a,
       pass = (a, f) => {
@@ -524,8 +564,6 @@ function makeWalker({ cfg, mk }) {
     }
     return r;
   }
-  const median = a => (a.length ? [...a].sort((p, q) => p - q)[a.length >> 1] : 0);
-  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   // 絵の範囲・向き・列ごとの上端と下端を測る
   function measureBody() {
     let x0 = W,
@@ -784,8 +822,7 @@ function makeWalker({ cfg, mk }) {
   }
   // しっぽ：後ろの端から、細い部分をたどる。swing は振ってよいかどうか
   function findTail({ x0, x1, y0, bw, bh, d, P }) {
-    const N = W * H,
-      total = mask.reduce((a, b) => a + b, 0);
+    const total = mask.reduce((a, b) => a + b, 0);
     let end = null;
     for (let k = 0; k < bw && !end; k++) {
       const x = d > 0 ? x0 + k : x1 - k,
@@ -797,22 +834,8 @@ function makeWalker({ cfg, mk }) {
     const from = (i, p) => Math.hypot((i % W) - p.x, ((i / W) | 0) - p.y);
     // s から ok の画素だけをたどり、歩数ごとの画素 (lv) と合計 (n) を返す
     const flood = (s, ok) => {
-      const seen = new Uint8Array(N),
-        lv = [[s]];
-      seen[s] = 1;
-      let n = 1;
-      for (let k = 0; lv[k].length && n < total * 0.5; k++) {
-        const nx = [];
-        for (const i of lv[k])
-          for (const j of [i - 1, i + 1, i - W, i + W])
-            if (j >= 0 && j < N && !seen[j] && ok(j)) {
-              seen[j] = 1;
-              nx.push(j);
-              n++;
-            }
-        lv.push(nx);
-      }
-      return { lv, n };
+      const lv = spread([s], ok, { limit: total * 0.5 });
+      return { lv, n: lv.reduce((n, l) => n + l.length, 0) };
     };
     // 端のまわりで、ok にあてはまるいちばん近い画素。なければ -1
     const nearest = (r, y2, ok) => {
@@ -1462,7 +1485,7 @@ function makeWalker({ cfg, mk }) {
       palette = palette.map((c, i) => (s[i][3] ? s[i].slice(0, 3).map(v => v / s[i][3]) : c));
     }
     // 暗い線をあとに描く
-    palette.sort((a, b) => b[0] * 0.3 + b[1] * 0.59 + b[2] * 0.11 - (a[0] * 0.3 + a[1] * 0.59 + a[2] * 0.11));
+    palette.sort((a, b) => brightness(...b) - brightness(...a));
     colorAt = new Uint8Array(N);
     const cache = new Map();
     for (let i = 0; i < N; i++)
@@ -1497,37 +1520,28 @@ function makeWalker({ cfg, mk }) {
       palette.forEach((p, i) => {
         if (c[i] * (i >= palette.length / 2 ? 1 : 0.5) > c[m] * (m >= palette.length / 2 ? 1 : 0.5)) m = i;
       });
-      const L = p => p[0] * 0.3 + p[1] * 0.59 + p[2] * 0.11,
-        near = palette.map(
-          p => Math.hypot(...p.map((v, z) => v - palette[m][z])) < COLOR.lineDiff || L(p) < L(palette[m]),
-        );
+      const near = palette.map(
+        p =>
+          Math.hypot(...p.map((v, z) => v - palette[m][z])) < COLOR.lineDiff ||
+          brightness(...p) < brightness(...palette[m]),
+      );
       for (let i = 0; i < N; i++) if (ink[i] && near[colorAt[i]]) colorAt[i] = m;
     }
     // 小さな色の島をまわりの色に混ぜる
-    const seen = new Uint8Array(N);
-    for (let i = 0; i < N; i++)
-      if (mask[i] && !seen[i]) {
-        const c = [i],
-          v = colorAt[i],
+    eachIsland(
+      (j, i) => mask[j] && colorAt[j] === colorAt[i],
+      c => {
+        if (c.length >= COLOR.island) return;
+        const v = colorAt[c[0]],
           cnt = {};
-        seen[i] = 1;
-        for (let k = 0; k < c.length; k++) {
-          const p = c[k];
-          for (const j of [p - 1, p + 1, p - W, p + W])
-            if (j >= 0 && j < N && mask[j]) {
-              if (colorAt[j] !== v) cnt[colorAt[j]] = (cnt[colorAt[j]] || 0) + 1;
-              else if (!seen[j]) {
-                seen[j] = 1;
-                c.push(j);
-              }
-            }
-        }
-        if (c.length < COLOR.island) {
-          const far = q => Math.hypot(...palette[v].map((t, z) => t - palette[q][z])),
-            b = Object.entries(cnt).sort((a, b) => far(a[0]) - far(b[0]) || b[1] - a[1])[0];
-          if (b) for (const p of c) colorAt[p] = +b[0];
-        }
-      }
+        for (const p of c)
+          for (const j of around(p))
+            if (j >= 0 && mask[j] && colorAt[j] !== v) cnt[colorAt[j]] = (cnt[colorAt[j]] || 0) + 1;
+        const far = q => Math.hypot(...palette[v].map((t, z) => t - palette[q][z])),
+          b = Object.entries(cnt).sort((a, b) => far(a[0]) - far(b[0]) || b[1] - a[1])[0];
+        if (b) for (const p of c) colorAt[p] = +b[0];
+      },
+    );
   }
 
   /* ---- 輪郭をなぞってベクター化 ---- */
@@ -1589,12 +1603,8 @@ function makeWalker({ cfg, mk }) {
     // 太ももの後ろの胴体：足が動いてもすき間が出ないよう、中の線を消して塗っておく。外側の輪郭は足のほうに任せる
     const qb = colorAt.slice();
     {
-      const c = new Int32Array(palette.length);
-      for (let i = 0; i < N; i++) if (under[i] && under[i] < UNDER_HIP && !ink[i]) c[colorAt[i]]++;
-      const m = c.indexOf(Math.max(...c)),
-        c2 = new Int32Array(palette.length);
-      for (let i = 0; i < N; i++) if (ink[i] && lab[i] === BODY) c2[colorAt[i]]++;
-      const dark = c2.indexOf(Math.max(...c2));
+      const m = mostUsedColor(i => under[i] && under[i] < UNDER_HIP && !ink[i]),
+        dark = mostUsedColor(i => ink[i] && lab[i] === BODY);
       for (let y = 0; y < H; y++)
         for (let x = 0; x < W; x++) {
           const i = y * W + x;
@@ -1624,8 +1634,7 @@ function makeWalker({ cfg, mk }) {
       if (k === BODY)
         for (let t = 0; t < 6; t++) {
           const a = m.slice();
-          for (let i = W; i < N - W; i++)
-            if (!a[i] && ink[i] && lab[i] === HEAD && (a[i - 1] || a[i + 1] || a[i - W] || a[i + W])) m[i] = 1;
+          for (let i = W; i < N - W; i++) if (!a[i] && ink[i] && lab[i] === HEAD && touches(a, i)) m[i] = 1;
         }
       let q = k === BODY ? qb : colorAt;
       const ext = farTop[k];
@@ -1654,29 +1663,11 @@ function makeWalker({ cfg, mk }) {
       if (ext) {
         // 手前の足に隠れた部分を、見えている形の外周に沿って補い、輪郭を付ける
         const near = l => isLeg(l) && l !== k,
-          L = [],
-          R = [],
-          col = new Int32Array(palette.length),
-          ic = new Int32Array(palette.length);
-        for (let y = ext.yr; y < H; y++) {
-          let p = -1,
-            e = -1;
-          for (let x = 0; x < W; x++) {
-            const i = y * W + x;
-            if (lab[i] === k) {
-              if (p < 0) p = x;
-              e = x;
-              if (!ink[i]) col[colorAt[i]]++;
-            }
-          }
-          if (p >= 0) {
-            L.push([p, y]);
-            R.push([e, y]);
-          }
-        }
-        for (let i = 0; i < N; i++) if (ink[i]) ic[colorAt[i]]++;
-        const own = col.indexOf(Math.max(...col)),
-          dk = ic.indexOf(Math.max(...ic));
+          rows = rowSpans(k, ext.yr),
+          L = rows.map(v => [v.left, v.y]),
+          R = rows.map(v => [v.right, v.y]),
+          own = mostUsedColor(i => i >= ext.yr * W && lab[i] === k && !ink[i]),
+          dk = mostUsedColor(i => ink[i]);
         if (L.length > 4) {
           const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]),
             pts = [...L, ...R].sort((a, b) => a[0] - b[0] || a[1] - b[1]),
@@ -1717,18 +1708,9 @@ function makeWalker({ cfg, mk }) {
             }
           // 奥の足の太さは、手前の足より少し細い程度にそろえる。足りない分は、手前の足に隠れている側へ広げる
           if (isFar(k)) {
-            const wn = [];
-            for (let y = ext.yr; y < H; y++) {
-              let p = -1,
-                e = -1;
-              for (let x = 0; x < W; x++)
-                if (lab[y * W + x] === nearOf(k)) {
-                  if (p < 0) p = x;
-                  e = x;
-                }
-              if (p >= 0) wn.push(e - p + 1);
-            }
-            const wf = L.map((v, i) => R[i][0] - v[0] + 1),
+            const widths = rows => rows.map(v => v.right - v.left + 1),
+              wn = widths(rowSpans(nearOf(k), ext.yr)),
+              wf = widths(rows),
               need = Math.round(median(wn) * SHAPE.farWidth - median(wf)),
               hid = s =>
                 (s < 0 ? L : R).filter(([x, y]) => {
@@ -1778,7 +1760,7 @@ function makeWalker({ cfg, mk }) {
           }
         }
       }
-      const inLeg = (k, i) => {
+      const inLeg = i => {
         const e = legExt[k];
         if (!e) return true;
         const y = (i / W) | 0,
@@ -1794,29 +1776,19 @@ function makeWalker({ cfg, mk }) {
             if (
               !a[i] &&
               ((lab[i] === BODY && !(front && J[k].cy)) ||
-                (t < SHAPE.lineOverlap && !ext && ink[i] && k > TAIL && isLeg(lab[i]) && inLeg(k, i))) &&
-              (a[i - 1] || a[i + 1] || a[i - W] || a[i + W])
+                (t < SHAPE.lineOverlap && !ext && ink[i] && k > TAIL && isLeg(lab[i]) && inLeg(i))) &&
+              touches(a, i)
             )
               m[i] = 1;
         }
       // 離れた小さな切れ端は描かない
-      {
-        const seen = new Uint8Array(N);
-        for (let i = W; i < N - W; i++)
-          if (m[i] && !seen[i]) {
-            const c = [i];
-            seen[i] = 1;
-            for (let z = 0; z < c.length; z++) {
-              const p = c[z];
-              for (const j of [p - 1, p + 1, p - W, p + W])
-                if (m[j] && !seen[j]) {
-                  seen[j] = 1;
-                  c.push(j);
-                }
-            }
-            if (c.length < SHAPE.scrap && k !== HEAD) for (const p of c) m[p] = 0;
-          }
-      }
+      if (k !== HEAD)
+        eachIsland(
+          i => m[i],
+          c => {
+            if (c.length < SHAPE.scrap) for (const p of c) m[p] = 0;
+          },
+        );
       const paths = [];
       for (let c = 0; c < palette.length; c++) {
         const z = new Uint8Array(N);
@@ -1979,7 +1951,7 @@ function makeWalker({ cfg, mk }) {
               Math.min(1, u * 5) *
               Math.min(1, (1 - u) * 5),
             wd = Math.min(1.45, Math.sqrt(1 + sl * sl)) - 1,
-            ax = j.h.x + (j.f.x - j.h.x) * Math.max(0, Math.min(1, (y - j.h.y) / (j.f.y - j.h.y || 1)));
+            ax = legAxisX(j, y);
           p = mix(
             p,
             [b0[0] + (x + F[0] - j.f.x - b0[0]) * e + (x - ax) * wd, b0[1] + (y + F[1] - j.f.y - b0[1]) * e],
@@ -2051,7 +2023,6 @@ function makeWalker({ cfg, mk }) {
         if (!part) continue;
         const f = P.fn(k);
         out.push({
-          k,
           paths: part.paths.map(q => ({
             fill: hex(palette[q.c], twin ? 0.78 : 1),
             l: q.l.map(l =>
@@ -2109,6 +2080,7 @@ function makeWalker({ cfg, mk }) {
     frames.h = h;
     stepPx = (P.stride * s) / (P.duty * n);
   }
+
   // 設定や直した内容に合わせて、色分けとパーツを作り直す
   function build(colors = true) {
     if (colors) quantize();
@@ -2743,6 +2715,8 @@ makeWalker.defaults = () => ({
   };
   $('cut').onchange = $('tol').onchange = $('gap').onchange = remask;
   $('cols').onchange = () => rebuild();
+
+  /* ---- 設定の欄とボタン ---- */
   const UNIT = { stride: '%', lift: '%', bob: '%', tailA: '°', n: 'コマ', size: 'px', bs: 'px' };
   const outs = () =>
     document.querySelectorAll('.f').forEach(f => {
@@ -3163,7 +3137,7 @@ makeWalker.defaults = () => ({
           swatches();
           outs();
           rebuild();
-        } catch (e) {
+        } catch {
           sample(0);
         }
       };
