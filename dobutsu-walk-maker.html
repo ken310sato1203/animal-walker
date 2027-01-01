@@ -45,7 +45,7 @@ button:disabled{opacity:.45;cursor:default}
         <button id="tofix">動きを直す</button>
       </div>
     </div>
-    <p id="msg" role="status" style="margin-top:6px">見本の犬です。横向きの絵なら、足が2本でも4本でも、4本足で歩きます。</p>
+    <p id="msg" role="status" style="margin-top:6px"></p>
     <div id="show" role="img" aria-label="歩くアニメーションのプレビュー"></div>
   </div>
   <div id="ground"></div>
@@ -86,7 +86,7 @@ details{border-top:2px solid var(--line);padding-top:8px}summary{cursor:pointer;
     <div class="row"><button class="go" id="spr">スプライトを保存</button><button id="svgs">SVG連番を保存</button></div>
     <p class="hint" id="saveMsg" role="status"></p>
     <p class="hint" id="step"></p>
-    <div class="row"><span>見本</span><button class="sm" data-s="0">犬</button><button class="sm" data-s="1">ねこ</button></div>
+    <div class="row" id="samples"><span>見本</span></div>
   </section>
 </main>
 <style>
@@ -892,10 +892,11 @@ addEventListener('dragover',e=>{e.preventDefault();top.classList.add('drop')});a
 addEventListener('drop',e=>{e.preventDefault();top.classList.remove('drop');load(e.dataTransfer.files[0])});
 
 /* ---- 見本の絵 ---- */
-function sample(i){
-  const c=mk(470,350),g=c.getContext('2d');g.lineWidth=6;g.lineCap=g.lineJoin='round';g.strokeStyle='#3b2a20';
-  const p=(d,f,s=1)=>{const q=new Path2D(d);if(f){g.fillStyle=f;g.fill(q)}if(s)g.stroke(q)};
-  if(i===0){
+// 見本を足すときは、ここに1件加える。ボタンは、この順に並ぶ
+//   label: ボタンと案内に出す名前　name: スプライトの名前
+//   draw: 絵を描く。p(形,塗る色,輪郭を描くか) で、SVGのパスと同じ書き方の形を描く。g は細かく描くときのキャンバス
+const SAMPLES=[
+  {label:'犬',name:'いぬ',draw(p,g){
     p('M112 178 C76 172 44 142 52 104 C56 84 82 88 82 108 C82 130 104 138 128 146Z','#e99b4c');
     // 胴体と足をひと続きに描く。胸とお尻は足より外にふくらませ、足は内側から生やす（真横向きなので手前の足だけ。奥の足は自動で足す）
     p('M122 146 C180 126 250 122 304 120 C340 126 354 160 345 186 C341 200 334 208 331 218 C328 250 330 280 328 302 C347 302 351 322 337 324 L300 324 C293 290 297 250 292 224 C250 231 205 231 163 223 C160 250 158 280 155 302 C174 302 178 322 164 324 L127 324 C120 290 123 250 115 220 C98 196 96 160 122 146Z','#e99b4c');
@@ -905,14 +906,26 @@ function sample(i){
     p('M326 58 C304 50 286 72 288 102 C292 124 314 122 320 104 C324 90 330 74 326 58Z','#8a4f22');
     p('M436 100 C450 98 456 110 446 116 C436 118 430 106 436 100Z','#3b2a20');p('M374 88 L375 95');p('M412 132 C424 136 434 132 440 126');
     p('M306 160 C326 176 346 172 362 164','',0);g.strokeStyle='#d23b2a';g.lineWidth=10;p('M308 158 C328 176 350 176 372 166');
-  }else{
+  }},
+  {label:'ねこ',name:'ねこ',draw(p,g){
     g.fillStyle='#fff';g.fillRect(0,0,470,350);
     p('M112 160 C70 158 44 110 62 66 C66 48 84 54 80 72 C72 108 92 132 126 136 C180 126 240 132 292 136 C286 112 288 90 298 74 L300 38 L326 58 C340 54 354 54 366 58 L392 40 L392 80 C408 104 400 140 372 152 C360 158 350 160 340 160 C346 180 340 204 330 216 C328 250 330 280 328 304 C346 304 350 322 336 324 L300 324 C294 290 298 250 294 222 C250 230 200 230 160 222 C158 250 156 280 154 304 C172 304 176 322 162 324 L126 324 C120 290 122 250 114 220 C102 200 102 178 112 160Z');
     p('M336 94 L336 104 M374 94 L374 104 M352 116 L362 116 L357 122Z M344 132 Q352 138 357 128 Q364 138 372 130');p('M150 142 L146 162 M180 138 L178 158 M210 138 L210 158');
-  }
-  setImage(c,470,350);$('name').value=['いぬ','ねこ'][i];swatches();help();
+  }},
+];
+const SAMPLE_W=470,SAMPLE_H=350;
+function sample(i){
+  const c=mk(SAMPLE_W,SAMPLE_H),g=c.getContext('2d');g.lineWidth=6;g.lineCap=g.lineJoin='round';g.strokeStyle='#3b2a20';
+  const p=(d,f,s=1)=>{const q=new Path2D(d);if(f){g.fillStyle=f;g.fill(q)}if(s)g.stroke(q)};
+  SAMPLES[i].draw(p,g);
+  setImage(c,SAMPLE_W,SAMPLE_H);$('name').value=SAMPLES[i].name;swatches();help();
 }
-document.querySelectorAll('.sm').forEach(b=>b.onclick=()=>{sample(+b.dataset.s);say(b.textContent+'の見本です。'+('元の絵に足が2本しかなくても、奥の足を自動で足して4本で歩きます。'))});
+SAMPLES.forEach(({label},i)=>{
+  const b=document.createElement('button');b.className='sm';b.dataset.s=i;b.textContent=label;
+  b.onclick=()=>{sample(i);say(label+'の見本です。元の絵に足が2本しかなくても、奥の足を自動で足して4本で歩きます。')};
+  $('samples').append(b);
+});
+say(`見本の${SAMPLES[0].label}です。横向きの絵なら、足が2本でも4本でも、4本足で歩きます。`);
 
 /* ---- 書き出し：MD5・ZIP・sprite3 ---- */
 const enc=new TextEncoder();
