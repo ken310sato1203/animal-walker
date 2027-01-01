@@ -160,7 +160,7 @@ details{border-top:2px solid var(--line);padding-top:8px}summary{cursor:pointer;
 const $=i=>document.getElementById(i);
 const PARTS=[['胴体','#f5a623'],['頭','#e0457b'],['しっぽ','#8e5bd0'],['前足・手前','#1677d2'],['前足・奥','#4fb3e8'],['後ろ足・手前','#1f9d55'],['後ろ足・奥','#86c440']];
 const ERASE=9,NONE=255,LEG=[3,4,5,6];
-let W=0,H=0,src,mask,lab,ov,qi,pal=[],J={},parts=[],frames=[],box,mode='j',sel=null,brush=0,gait='walk',playing=true,cur=0,hist=[],stepPx=0,smooth=true,srcURL='';
+let W=0,H=0,src,mask,lab,ov,qi,pal=[],J={},parts=[],frames=[],box,mode='j',sel=null,brush=0,gait='walk',playing=true,cur=0,hist=[],stepPx=0,srcURL='';
 const val=i=>+$(i).value;
 const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
 const say=t=>$('msg').textContent=t;
@@ -224,188 +224,373 @@ function findInk(){
 /* ---- 関節の自動推定 ---- */
 function runs(y){const r=[];let s=-1;for(let x=0;x<=W;x++){const m=x<W&&mask[y*W+x];if(m&&s<0)s=x;if(!m&&s>=0){if(x-s>3)r.push([s,x]);s=-1}}return r}
 const med=a=>a.length?[...a].sort((p,q)=>p-q)[a.length>>1]:0;
-function autoJoints(){
-  findInk();
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+// 絵の範囲・向き・列ごとの上端と下端を測る
+function measureBody(){
   let x0=W,x1=0,y0=H,y1=0;
   for(let i=0;i<W*H;i++)if(mask[i]){const x=i%W,y=i/W|0;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
-  if(x1<=x0){x0=0;x1=W-1;y0=0;y1=H-1;say('絵が見つかりませんでした。「まわりの背景を消す」を切るか、消し具合を小さくしてください。')}
-  const bw=x1-x0,bh=y1-y0,mx=(x0+x1)/2,P=(u,v)=>({x:d>0?x0+bw*u:x1-bw*u,y:y0+bh*v});
-  const topY=[],botY=[];for(let x=0;x<W;x++){topY[x]=H;botY[x]=-1;for(let y=0;y<H;y++)if(mask[y*W+x]){if(topY[x]===H)topY[x]=y;botY[x]=y}}
+  const empty=x1<=x0;
+  if(empty){x0=0;x1=W-1;y0=0;y1=H-1}
+  const bw=x1-x0,bh=y1-y0,mx=(x0+x1)/2;
+  const topY=[],botY=[];
+  for(let x=0;x<W;x++){topY[x]=H;botY[x]=-1;for(let y=0;y<H;y++)if(mask[y*W+x]){if(topY[x]===H)topY[x]=y;botY[x]=y}}
+  // 上のほうが右に寄っていれば右向き (d=1)、左に寄っていれば左向き (d=-1)
   let sx=0,sn=0;for(let y=y0;y<y0+bh*.3;y++)for(let x=x0;x<x1;x++)if(mask[y*W+x]){sx+=x;sn++}
   const d=sn&&sx/sn<mx?-1:1;
-  // 足：いちばん広いすき間（おなかの下）で、後ろ足と前足に分ける
+  // 絵の範囲に対する割合から位置を出す（u はお尻側が0、頭側が1）
+  const P=(u,v)=>({x:d>0?x0+bw*u:x1-bw*u,y:y0+bh*v});
+  // 背中などの高さ：ならんだ列の上端の中央値
+  const topNear=xs=>med(xs.map(x=>topY[clamp(x,x0,x1)]));
+  return{empty,x0,x1,y0,y1,bw,bh,topY,botY,d,P,topNear};
+}
+// おなかの下のいちばん広いすき間（後ろ足と前足のあいだ）を探す
+function findLegGap({x0,x1,y0,bw,bh}){
   let best=null;
-  for(let f=.97;f>=.8;f-=.02){const r=runs(Math.round(y0+bh*f)).filter(a=>a[1]-a[0]>bw*.015);for(let i=1;i<r.length;i++){const g=r[i][0]-r[i-1][1],m=(r[i][0]+r[i-1][1])/2;if(m>x0+bw*.22&&m<x1-bw*.18&&(!best||g>best.g*1.25))best={g,m:Math.round(m),a:r[i-1][1],b:r[i][0]}}}
-  let L=null,belly=0;
-  if(best){
-    { // すき間の中に奥の足が見えていても、おなかの線だけを拾う
-      const xs=[];for(let x=best.a+2;x<best.b-2;x++)if(botY[x]>0)xs.push(x);const v=xs.map(x=>botY[x]).sort((p,q)=>p-q),mn=v[Math.floor(v.length*.04)]??botY[best.m],ok=xs.filter(x=>botY[x]>=mn-2&&botY[x]<mn+(y1-mn)*.22);
-      if(ok.length)best.m=ok.reduce((p,q)=>Math.abs(q-best.m)<Math.abs(p-best.m)?q:p);belly=ok.length?med(ok.map(x=>botY[x])):botY[best.m]}
-    const lh=y1-belly;
-    if(lh>bh*.06){
-      const deep=x=>botY[x]>belly+lh*.45;
-      const group=s=>{const xs=[];let x=best.m;while(x>x0&&x<x1&&!deep(x))x+=s;let miss=0,e=x;for(;x>=x0&&x<=x1&&miss<lh*.7+4;x+=s){if(deep(x)){miss=0;e=x;xs.push(x)}else miss++}return xs.sort((a,b)=>a-b)};
-      const split=xs=>{
-        const a=xs[0],b=xs[xs.length-1],w=b-a;let cut=0,sc=0;
-        for(let x=Math.round(a+w*.25);x<=a+w*.78;x++){
-          if(!deep(x)){cut=x;sc=9;break} // すき間が見える
-          let h=0,n=0;const e=Math.min(botY[x],y1)-lh*.12;for(let y=Math.round(belly+lh*.1);y<e;y++){n++;if(!mask[y*W+x-13]||!mask[y*W+x+13])continue;for(let k=-3;k<4;k++)if(ink[y*W+x+k]){h++;break}} // 両側に絵がある線だけ数える
-          const near=1-Math.abs((x-a)/w-.52)*.3,v=n?h/n*near:0;if(v>sc){sc=v;cut=x} // 足の境目の線
-        }
-        if(sc<.6){const h1=med(xs.filter(x=>x<a+w/2).map(x=>botY[x])),h2=med(xs.filter(x=>x>=a+w/2).map(x=>botY[x]));if(Math.abs(h1-h2)>bh*.03){const m=(h1+h2)/2;cut=xs.find(x=>x>a+w*.2&&(botY[x]>m)!==(h1>m))||Math.round(a+w/2);sc=1}} // 足の下端の段差
-        const leg=q=>({x:(q[0]+q[q.length-1])/2,b:q.map(x=>botY[x]).sort((a,b)=>a-b)[Math.floor((q.length-1)*.72)],/* いちばん低い点ではなく足裏の代表値（となりの足のつま先に引っぱられないように） */w:(q[q.length-1]-q[0])/2});
-        const l=xs.filter(x=>x<cut),r=xs.filter(x=>x>cut);
-        return sc>=.6&&l.length>3&&r.length>3?[leg(l),leg(r)]:[leg(xs)];
-      };
-      const A=group(-1),B=group(1);
-      if(A.length>3&&B.length>3){
-        let a=split(A),b=split(B);if(a.length!==b.length){const half=(g,xs)=>g.length>1?g:[{x:xs[0]+(xs[xs.length-1]-xs[0])*.35,b:g[0].b,w:g[0].w*.6},{x:xs[0]+(xs[xs.length-1]-xs[0])*.65,b:g[0].b,w:g[0].w*.6}];a=half(a,A);b=half(b,B)}
-        // 下まで伸びているほうを、手前の足とみなす
-        const order=g=>{if(d<0)g.reverse();return g.length>1&&g[1].b>g[0].b+bh*.012?[g[1],g[0]]:g};
-        const hind=order(d>0?a:b),fore=order(d>0?b:a);L=[hind[0],hind[1]||hind[0],fore[0],fore[1]||fore[0]].map(l=>({h:{x:l.x,y:belly},f:{x:l.x,y:l.b-(l.b-belly)*.16},w:l.w,gy:l.b}));
-        $('legs').value=a.length>1?'4':'2';
-      }
+  for(let f=.97;f>=.8;f-=.02){
+    const r=runs(Math.round(y0+bh*f)).filter(a=>a[1]-a[0]>bw*.015);
+    for(let i=1;i<r.length;i++){
+      const g=r[i][0]-r[i-1][1],m=(r[i][0]+r[i-1][1])/2;
+      if(m>x0+bw*.22&&m<x1-bw*.18&&(!best||g>best.g*1.25))best={g,m:Math.round(m),a:r[i-1][1],b:r[i][0]};
     }
   }
-  if(!L){L=[.2,.34,.6,.72].map(u=>({h:P(u,.66),f:P(u,.94)}));$('legs').value='4';belly=y0+bh*.66}
-  // つけ根はおなかの線より少し上（胴体の中）に置く。cy はおなかの線の高さで、つけ根を動かしても変わらない
-  {const xs=L.map(l=>Math.round(l.h.x)),bk=med([xs[0],xs[0]+4,xs[0]-4].map(x=>topY[Math.max(x0,Math.min(x1,x))]));
-    for(const l of L)if(l.w){const up=Math.min((l.f.y-belly)*.5,Math.max(0,belly-bk)*.35);l.h.y=belly-up;l.cy=belly}
-    // 奥の足のつけ根は、手前の足を基準にし、足が地面につく高さの差だけ上下にずらす（背中には近づけすぎない）
-    for(const[n,f]of[[0,1],[2,3]])if(L[n]!==L[f]&&L[n].w&&L[f].w)L[f].h.y=Math.max(belly-Math.max(0,belly-bk)*.6,Math.min(belly-2,L[n].h.y+L[f].gy-L[n].gy))}
-  const leg=(l,fore)=>({w:l.w,cy:l.cy||0,h:{...l.h},k:{x:(l.h.x+l.f.x)/2+d*(fore?1:-1)*bh*.012,y:(l.h.y+l.f.y)/2},f:{...l.f}});
-  J={5:leg(L[0],0),6:leg(L[1],0),3:leg(L[2],1),4:leg(L[3],1)};
-  const hindX=(J[5].h.x+J[6].h.x)/2,foreX=(J[3].h.x+J[4].h.x)/2;
-  // 頭：背中より高く出ている範囲
-  const bx=Math.round((J[5].h.x*2+hindX)/3),back=med([-6,-3,0,3,6].map(k=>topY[Math.max(x0,Math.min(x1,bx+k))]));
-  const front=d>0?x1:x0;let hs=null;for(let x=bx;d>0?x<=x1:x>=x0;x+=d)if(topY[x]<back-bh*.09){hs=x;break}
-  let hw,hx,hy;
-  if(hs!==null&&Math.abs(front-hs)>bw*.12&&Math.abs(front-hs)<bw*.88){hw=Math.abs(front-hs);hx=(hs+front)/2;let t=H;for(let x=Math.min(hs,front);x<=Math.max(hs,front);x++)t=Math.min(t,topY[x]);hy=t+Math.min(hw*.4,(belly-t)*.5)}
-  else{let sy=0,n=0;sx=0;for(let y=y0;y<y0+bh*.5;y++)for(let x=x0;x<x1;x++)if(mask[y*W+x]&&(d>0?x>x0+bw*.66:x<x1-bw*.66)){sx+=x;sy+=y;n++}hx=n?sx/n:P(.82,0).x;hy=n?sy/n:P(0,.25).y;hw=bw*.3}
-  J.head={x:hx,y:hy};
-  // 首：胴体と頭のあいだで、輪郭線を横切る所
-  const mid={x:hindX*.45+foreX*.55,y:belly-(belly-Math.max(back,y0))*.4},D=Math.hypot(mid.x-hx,mid.y-hy)||1,want=Math.min(hw*.4,D*.75);let nr=want,nb=D*.6;
-  for(let q=want*.5;q<D*1.4;q++){const X=Math.round(hx+(mid.x-hx)*q/D),Y=Math.round(hy+(mid.y-hy)*q/D);if(X<0||Y<0||X>=W||Y>=H)break;if((inkD||inkS)[Y*W+X]&&Math.abs(q-want)<nb){nb=Math.abs(q-want);nr=q}}
-  J.neck={x:hx+(mid.x-hx)*nr/D,y:hy+(mid.y-hy)*nr/D};
-  // しっぽ：後ろの端から、細い部分をたどる
-  let tip=null,stub=false;for(let k=0;k<bw&&!tip;k++){const x=d>0?x0+k:x1-k;const ys=[];for(let y=y0;y<y0+bh*.8;y++)if(mask[y*W+x])ys.push(y);if(ys.length)tip={x,y:med(ys)}}
-  tip=tip||P(0,.4);J.tip=tip;let tb=null;
-  {
-    const N=W*H,total=mask.reduce((a,b)=>a+b,0);let s0=-1,v=1e9;
-    for(let y=Math.max(0,tip.y-16|0);y<Math.min(H,tip.y+17);y++)for(let x=Math.max(0,tip.x-16);x<Math.min(W,tip.x+17);x++){const i=y*W+x,q=Math.hypot(x-tip.x,y-tip.y);if(mask[i]&&!ink[i]&&q<v){v=q;s0=i}}
-    const flood=(s,ok)=>{const seen=new Uint8Array(N),lv=[[s]];seen[s]=1;let n=1;for(let k=0;lv[k].length&&n<total*.5;k++){const nx=[];for(const i of lv[k])for(const j of[i-1,i+1,i-W,i+W])if(j>=0&&j<N&&!seen[j]&&ok(j)){seen[j]=1;nx.push(j);n++}lv.push(nx)}return{lv,n}};
-    const cen=a=>({x:a.reduce((s,i)=>s+i%W,0)/a.length,y:a.reduce((s,i)=>s+(i/W|0),0)/a.length});
-    for(const g of[0,2,4,6,8,10,12]){if(tb)break;let ss=s0,ok=j=>mask[j]&&!ink[j];if(g){const wall=erode(ink.map(v=>v?0:1),g);ok=j=>mask[j]&&wall[j];ss=-1;let v=1e9;for(let y=Math.max(0,tip.y-40|0);y<Math.min(H,tip.y+40);y++)for(let x=Math.max(0,tip.x-40);x<Math.min(W,tip.x+41);x++){const i=y*W+x,q=Math.hypot(x-tip.x,y-tip.y);if(ok(i)&&q<v){v=q;ss=i}}}if(ss<0)break;const f=flood(ss,ok);if(f.n>12&&f.n<total*.12){let far=s0,m=0;for(const l of f.lv)for(const i of l){const q=Math.hypot(i%W-tip.x,(i/W|0)-tip.y);if(q>m){m=q;far=i}}tb={x:far%W,y:far/W|0};stub=f.n/(m*m)>.4; // 丸くて短いしっぽは振らない
-
-      // 端は「付け根から最も遠い点」に取り直す
-      m=0;for(const l of f.lv)for(const i of l){const q=Math.hypot(i%W-tb.x,(i/W|0)-tb.y);if(q>m){m=q;J.tip={x:i%W,y:i/W|0}}}}}
-    if(!tb){const f=flood(tip.y*W+tip.x,j=>mask[j]),w=f.lv.map(l=>l.length);for(let k=8;k<w.length-1&&k<bw*.6;k++){const m=med(w.slice(2,k));if(w[k]>m*1.9+3){tb=cen(f.lv[Math.max(1,k-3)]);break}}}
+  return best;
+}
+// おなかの線の高さと、その中ほどの列。すき間の中に奥の足が見えていても、おなかの線だけを拾う
+function findBelly({y1,botY},gap){
+  const xs=[];for(let x=gap.a+2;x<gap.b-2;x++)if(botY[x]>0)xs.push(x);
+  const v=xs.map(x=>botY[x]).sort((p,q)=>p-q),mn=v[Math.floor(v.length*.04)]??botY[gap.m];
+  const ok=xs.filter(x=>botY[x]>=mn-2&&botY[x]<mn+(y1-mn)*.22);
+  if(!ok.length)return{m:gap.m,belly:botY[gap.m]};
+  return{m:ok.reduce((p,q)=>Math.abs(q-gap.m)<Math.abs(p-gap.m)?q:p),belly:med(ok.map(x=>botY[x]))};
+}
+// 前後どちらかの足のかたまりを、手前と奥の2本に分ける。分け目がなければ1本のまま返す
+function splitLegs({y1,bh,botY},xs,belly,deep){
+  const lh=y1-belly,a=xs[0],b=xs[xs.length-1],w=b-a;let cut=0,sc=0;
+  for(let x=Math.round(a+w*.25);x<=a+w*.78;x++){
+    if(!deep(x)){cut=x;sc=9;break} // すき間が見える
+    let h=0,n=0;const e=Math.min(botY[x],y1)-lh*.12;
+    for(let y=Math.round(belly+lh*.1);y<e;y++){n++;if(!mask[y*W+x-13]||!mask[y*W+x+13])continue;for(let k=-3;k<4;k++)if(ink[y*W+x+k]){h++;break}} // 両側に絵がある線だけ数える
+    const near=1-Math.abs((x-a)/w-.52)*.3,v=n?h/n*near:0;if(v>sc){sc=v;cut=x} // 足の境目の線
   }
-  const tl=tb?Math.hypot(tb.x-J.tip.x,tb.y-J.tip.y):0;
-  $('tail').checked=!stub&&tl>bw*.05&&tl<bw*.6;
-  J.tail=$('tail').checked||stub?tb:{x:J.tip.x+d*bw*.12,y:J.tip.y};
+  if(sc<.6){ // 足の下端の段差
+    const h1=med(xs.filter(x=>x<a+w/2).map(x=>botY[x])),h2=med(xs.filter(x=>x>=a+w/2).map(x=>botY[x]));
+    if(Math.abs(h1-h2)>bh*.03){const m=(h1+h2)/2;cut=xs.find(x=>x>a+w*.2&&(botY[x]>m)!==(h1>m))||Math.round(a+w/2);sc=1}
+  }
+  const leg=q=>({
+    x:(q[0]+q[q.length-1])/2,
+    b:q.map(x=>botY[x]).sort((a,b)=>a-b)[Math.floor((q.length-1)*.72)], // いちばん低い点ではなく足裏の代表値（となりの足のつま先に引っぱられないように）
+    w:(q[q.length-1]-q[0])/2});
+  const l=xs.filter(x=>x<cut),r=xs.filter(x=>x>cut);
+  return sc>=.6&&l.length>3&&r.length>3?[leg(l),leg(r)]:[leg(xs)];
+}
+// 足を探す。legs は [後ろ手前, 後ろ奥, 前手前, 前奥]、count は絵に描いてある足の数
+function findLegs(body){
+  const{x0,x1,y0,y1,bh,botY,d,P}=body;
+  const guess=()=>({legs:[.2,.34,.6,.72].map(u=>({h:P(u,.66),f:P(u,.94)})),belly:y0+bh*.66,count:4});
+  const gap=findLegGap(body);if(!gap)return guess();
+  const{m,belly}=findBelly(body,gap),lh=y1-belly;if(!(lh>bh*.06))return guess();
+  const deep=x=>botY[x]>belly+lh*.45;
+  // すき間の中ほどから左右へたどり、足のある列を集める
+  const group=s=>{const xs=[];let x=m;while(x>x0&&x<x1&&!deep(x))x+=s;for(let miss=0;x>=x0&&x<=x1&&miss<lh*.7+4;x+=s){if(deep(x)){miss=0;xs.push(x)}else miss++}return xs.sort((a,b)=>a-b)};
+  const A=group(-1),B=group(1);if(!(A.length>3&&B.length>3))return guess();
+  let a=splitLegs(body,A,belly,deep),b=splitLegs(body,B,belly,deep);
+  if(a.length!==b.length){ // 片方だけ2本に見えたら、もう片方も2本とみなす
+    const half=(g,xs)=>{if(g.length>1)return g;const w=xs[xs.length-1]-xs[0];return[.35,.65].map(u=>({x:xs[0]+w*u,b:g[0].b,w:g[0].w*.6}))};
+    a=half(a,A);b=half(b,B);
+  }
+  // 下まで伸びているほうを、手前の足とみなす
+  const order=g=>{if(d<0)g.reverse();return g.length>1&&g[1].b>g[0].b+bh*.012?[g[1],g[0]]:g};
+  const hind=order(d>0?a:b),fore=order(d>0?b:a);
+  const legs=[hind[0],hind[1]||hind[0],fore[0],fore[1]||fore[0]].map(l=>({h:{x:l.x,y:belly},f:{x:l.x,y:l.b-(l.b-belly)*.16},w:l.w,gy:l.b}));
+  return{legs,belly,count:a.length>1?4:2};
+}
+// つけ根をおなかの線より少し上（胴体の中）に置く。cy はおなかの線の高さで、つけ根を動かしても変わらない
+function raiseHips(body,legs,belly){
+  const x=Math.round(legs[0].h.x),bk=body.topNear([x,x+4,x-4]);
+  for(const l of legs)if(l.w){const up=Math.min((l.f.y-belly)*.5,Math.max(0,belly-bk)*.35);l.h.y=belly-up;l.cy=belly}
+  // 奥の足のつけ根は、手前の足を基準にし、足が地面につく高さの差だけ上下にずらす（背中には近づけすぎない）
+  for(const[n,f]of[[legs[0],legs[1]],[legs[2],legs[3]]])
+    if(n.w&&f.w)f.h.y=Math.max(belly-Math.max(0,belly-bk)*.6,Math.min(belly-2,n.h.y+f.gy-n.gy));
+}
+// 頭：背中より高く出ている範囲。見つからなければ、前3分の1の上半分の重心
+function findHead({x0,x1,y0,bw,bh,topY,d,P},belly,bx,back){
+  const front=d>0?x1:x0;let hs=null;
+  for(let x=bx;d>0?x<=x1:x>=x0;x+=d)if(topY[x]<back-bh*.09){hs=x;break}
+  if(hs!==null&&Math.abs(front-hs)>bw*.12&&Math.abs(front-hs)<bw*.88){
+    const w=Math.abs(front-hs);let t=H;for(let x=Math.min(hs,front);x<=Math.max(hs,front);x++)t=Math.min(t,topY[x]);
+    return{x:(hs+front)/2,y:t+Math.min(w*.4,(belly-t)*.5),w};
+  }
+  let sx=0,sy=0,n=0;
+  for(let y=y0;y<y0+bh*.5;y++)for(let x=x0;x<x1;x++)if(mask[y*W+x]&&(d>0?x>x0+bw*.66:x<x1-bw*.66)){sx+=x;sy+=y;n++}
+  return{x:n?sx/n:P(.82,0).x,y:n?sy/n:P(0,.25).y,w:bw*.3};
+}
+// 首：頭から胴体の中ほど (mid) へ向かう途中で、輪郭線を横切る所
+function findNeck(head,mid){
+  const{x:hx,y:hy}=head,D=Math.hypot(mid.x-hx,mid.y-hy)||1,want=Math.min(head.w*.4,D*.75);let nr=want,nb=D*.6;
+  for(let q=want*.5;q<D*1.4;q++){
+    const X=Math.round(hx+(mid.x-hx)*q/D),Y=Math.round(hy+(mid.y-hy)*q/D);if(X<0||Y<0||X>=W||Y>=H)break;
+    if((inkD||inkS)[Y*W+X]&&Math.abs(q-want)<nb){nb=Math.abs(q-want);nr=q}
+  }
+  return{x:hx+(mid.x-hx)*nr/D,y:hy+(mid.y-hy)*nr/D};
+}
+// しっぽ：後ろの端から、細い部分をたどる。swing は振ってよいかどうか
+function findTail({x0,x1,y0,bw,bh,d,P}){
+  const N=W*H,total=mask.reduce((a,b)=>a+b,0);
+  let end=null;
+  for(let k=0;k<bw&&!end;k++){const x=d>0?x0+k:x1-k,ys=[];for(let y=y0;y<y0+bh*.8;y++)if(mask[y*W+x])ys.push(y);if(ys.length)end={x,y:med(ys)}}
+  end=end||P(0,.4);
+  const from=(i,p)=>Math.hypot(i%W-p.x,(i/W|0)-p.y);
+  // s から ok の画素だけをたどり、歩数ごとの画素 (lv) と合計 (n) を返す
+  const flood=(s,ok)=>{const seen=new Uint8Array(N),lv=[[s]];seen[s]=1;let n=1;for(let k=0;lv[k].length&&n<total*.5;k++){const nx=[];for(const i of lv[k])for(const j of[i-1,i+1,i-W,i+W])if(j>=0&&j<N&&!seen[j]&&ok(j)){seen[j]=1;nx.push(j);n++}lv.push(nx)}return{lv,n}};
+  // 端のまわりで、ok にあてはまるいちばん近い画素。なければ -1
+  const nearest=(r,y2,ok)=>{let s=-1,v=1e9;for(let y=Math.max(0,end.y-r|0);y<y2;y++)for(let x=Math.max(0,end.x-r);x<Math.min(W,end.x+r+1);x++){const i=y*W+x,q=from(i,end);if(ok(i)&&q<v){v=q;s=i}}return s};
+  const farthest=(f,p,init)=>{let far=init,m=0;for(const l of f.lv)for(const i of l){const q=from(i,p);if(q>m){m=q;far=i}}return{far,m}};
+  const at=i=>({x:i%W,y:i/W|0});
+  let base=null,tip=end,stub=false;
+  // 線で囲まれた中だけをたどる。線に切れ目があれば、線を太らせて (g) ふさぐ
+  const s0=nearest(16,Math.min(H,end.y+17),i=>mask[i]&&!ink[i]);
+  for(const g of[0,2,4,6,8,10,12]){
+    let start=s0,ok=j=>mask[j]&&!ink[j];
+    if(g){const wall=erode(ink.map(v=>v?0:1),g);ok=j=>mask[j]&&wall[j];start=nearest(40,Math.min(H,end.y+40),ok)}
+    if(start<0)break;
+    const f=flood(start,ok);if(!(f.n>12&&f.n<total*.12))continue;
+    const{far,m}=farthest(f,end,s0);base=at(far);stub=f.n/(m*m)>.4; // 丸くて短いしっぽは振らない
+    const t=farthest(f,base,-1);if(t.far>=0)tip=at(t.far); // 端は「付け根から最も遠い点」に取り直す
+    break;
+  }
+  if(!base){ // 線で囲まれていなければ、急に太くなる手前をつけ根とする
+    const f=flood(end.y*W+end.x,j=>mask[j]),w=f.lv.map(l=>l.length),cen=a=>({x:a.reduce((s,i)=>s+i%W,0)/a.length,y:a.reduce((s,i)=>s+(i/W|0),0)/a.length});
+    for(let k=8;k<w.length-1&&k<bw*.6;k++){const m=med(w.slice(2,k));if(w[k]>m*1.9+3){base=cen(f.lv[Math.max(1,k-3)]);break}}
+  }
+  const l=base?Math.hypot(base.x-tip.x,base.y-tip.y):0,swing=!stub&&l>bw*.05&&l<bw*.6;
+  return{tail:swing||stub?base:{x:tip.x+d*bw*.12,y:tip.y},tip,swing};
+}
+function autoJoints(){
+  findInk();
+  const body=measureBody(),{bh,d}=body;
+  if(body.empty)say('絵が見つかりませんでした。「まわりの背景を消す」を切るか、消し具合を小さくしてください。');
+  const{legs,belly,count}=findLegs(body);$('legs').value=String(count);
+  raiseHips(body,legs,belly);
+  const leg=(l,fore)=>({w:l.w,cy:l.cy||0,h:{...l.h},k:{x:(l.h.x+l.f.x)/2+d*(fore?1:-1)*bh*.012,y:(l.h.y+l.f.y)/2},f:{...l.f}});
+  J={5:leg(legs[0],0),6:leg(legs[1],0),3:leg(legs[2],1),4:leg(legs[3],1)};
+  const hindX=(J[5].h.x+J[6].h.x)/2,foreX=(J[3].h.x+J[4].h.x)/2;
+  const bx=Math.round((J[5].h.x*2+hindX)/3),back=body.topNear([-6,-3,0,3,6].map(k=>bx+k));
+  const head=findHead(body,belly,bx,back);
+  J.head={x:head.x,y:head.y};
+  J.neck=findNeck(head,{x:hindX*.45+foreX*.55,y:belly-(belly-Math.max(back,body.y0))*.4});
+  const t=findTail(body);J.tail=t.tail;J.tip=t.tip;$('tail').checked=t.swing;
 }
 const dirOf=()=>J.head.x+J.neck.x>=J[5].h.x+J.tail.x?1:-1;
 const two=()=>$('legs').value==='2';
 const drawnLegs=()=>two()?[3,5]:LEG;
 
 /* ---- パーツ分け：骨から絵の中を広げていく ---- */
-function segment(){
-  const N=W*H,L=drawnLegs();lab=new Uint8Array(N).fill(NONE);
-  const unit=(a,b)=>{const l=Math.hypot(b.x-a.x,b.y-a.y)||1;return{x:(b.x-a.x)/l,y:(b.y-a.y)/l}};
-  const plane={},soft={1:[J.neck,unit(J.neck,J.head),1.5],2:[J.tail,unit(J.tail,J.tip),3]};const bot=new Int32Array(W).fill(-1);for(let i=0;i<N;i++)if(mask[i])bot[i%W]=i/W|0;
-  // 足の軸の、高さ y での横位置
-  const axis=(j,y)=>j.h.x+(j.f.x-j.h.x)*Math.max(0,Math.min(1,(y-j.h.y)/((j.f.y-j.h.y)||1)));
-  const legCut={};
-  farTop={};legExt={};seam=[];back={};
-  // その画素から下へ、絵がどこまで続いているか
-  const runB=new Int16Array(N);for(let i=N-1;i>=0;i--)if(mask[i])runB[i]=i+W<N&&mask[i+W]?runB[i+W]:(i/W|0);
-  // 細い横線の下端と太さを、おなかの高さの近くで探す
-  const lineAt=(x,cy,lh,dn=lh*.3)=>{x=Math.round(x);if(x<0||x>=W)return null;let b=null;for(let y=Math.round(cy+dn);y>cy-lh*.45;y--)if(ink[y*W+x]){let t=y;while(t>0&&ink[t*W+x])t--;if(y-t<=15&&t>3&&mask[(t-3)*W+x])b={y,t:y-t};break}return b};
-  const cd=(a,b)=>Math.hypot(pal[a][0]-pal[b][0],pal[a][1]-pal[b][1],pal[a][2]-pal[b][2]);
-  // 列 x を足の中から上へたどり、足が終わる高さ（線の下端、または色の変わり目）を返す
-  const legEnd=(x,cy,lh,up)=>{
-    if(x<0||x>=W)return null;let y=Math.round(cy+lh*.42);const col={};for(let q=0;q<lh*.3;q++){const i=(y+q|0)*W+x;if(i<N&&mask[i]&&!ink[i])col[qi[i]]=(col[qi[i]]||0)+1}
-    const own=Object.entries(col).sort((a,b)=>b[1]-a[1])[0];if(!own)return null;
-    for(;y>Math.max(4,cy-lh*up);y--){const i=y*W+x;if(!mask[i])continue;
-      if(ink[i]){let t=y;while(t>4&&ink[t*W+x])t--;const a=(t-3)*W+x;if(y-t>15||!mask[a])return null;return{y,color:cd(qi[a],own[0])>60}}
-      if(cd(qi[i],own[0])>60&&mask[i-3*W]&&cd(qi[i-3*W],own[0])>60)return{y,color:true,bare:true}}
-    return null};
-  const isCapped=j=>{if(!j.w||!j.cy)return false;const lh=j.f.y-j.cy,ax=j.h.x,v=[];for(let o=-j.w*.5;o<=j.w*.5;o++)v.push(legEnd(Math.round(ax+o),j.cy,lh,.5));const n=v.filter(Boolean);return n.length>v.length*.7&&n.filter(q=>q.color).length>n.length*.6};
-  for(const k of L){
-    const j=J[k],capped=!(k===4||k===6)&&isCapped(j),far=k===4||k===6||capped;plane[k]=[j.h,unit(j.h,j.f)];if(!j.w||!j.cy)continue;
-    const cy=Math.min(j.cy,j.f.y-4),lh=j.f.y-cy,c=legCut[k]={far:(back[k]=far),cy,w:j.w+1,deep:cy+Math.max(9,lh*.18),cut:null};
-    // 足の幅は、つま先ではなく、つけ根のすぐ下で左右別々に測る
-    // 太さが変わる足にも合うよう、高さごとの幅を直線で近似する
-    const side=s=>{const v=[];for(let f=.2;f<.64;f+=.04){const y=Math.round(cy+lh*f),x0=Math.round(axis(j,y));let q=0,hit=false;for(;q<j.w*1.9;q++){const x=x0+s*q;if(x<0||x>=W||!mask[y*W+x])break;if(q>j.w*.35&&ink[y*W+x])hit=true;else if(hit)break}v.push([y,q])}
-      const sl=[];for(let a=0;a<v.length;a++)for(let b=a+3;b<v.length;b++)sl.push((v[b][1]-v[a][1])/((v[b][0]-v[a][0])||1));const m=Math.max(-.5,Math.min(.5,med(sl))),q0=med(v.map(([y,q])=>q-m*y));
-      return y=>Math.max(j.w*.4,Math.min(j.w*1.7,q0+m*Math.max(cy,Math.min(cy+lh*.65,y))))+3};
-    c.L=side(-1);c.R=side(1);c.lo=c.L(cy);c.hi=c.R(cy);legExt[k]={lo:y=>c.L(y)+2,hi:y=>c.R(y)+2,ax:y=>axis(j,y)};
-    if(!far){ // 足に隠れたおなかの線を、左右の線をつないで胴体に描き足す
-      const ax=axis(j,cy),find=s=>{const v=[];for(let q=4;q<20;q++){const l=lineAt(ax+s*((s<0?c.lo:c.hi)+q),cy,lh,Math.max(8,lh*.12));if(l&&mask[(l.y-l.t-2)*W+Math.round(ax+s*((s<0?c.lo:c.hi)+q))])v.push(l)}return v.length>2?{y:med(v.map(l=>l.y)),t:med(v.map(l=>l.t))}:null};
-      const l=find(-1),rr=find(1);c.nl=!!l;c.nr=!!rr;const a=l||rr||{y:cy,t:4},b=rr||l||{y:cy,t:4};
-      for(const e of[a,b]){e.y=Math.min(Math.max(e.y,Math.round(cy-lh*.08)),Math.round(cy+Math.max(6,lh*.1)));e.t=Math.min(e.t,9)}
-      c.band=x=>{const f=Math.max(0,Math.min(1,(x-ax+c.lo)/(c.lo+c.hi)));return{y:Math.round(a.y+(b.y-a.y)*f),t:Math.max(2,Math.round(a.t+(b.t-a.t)*f))}};
-    }
-    if(far){ // 奥の足は、上を横切る線（おなかや胸の線）より下だけ。線そのものは胴体のもの
-      const ax=axis(j,cy),a=Math.round(ax-j.w*.7),b=Math.round(ax+j.w*.7),f=[];
-      const bare={};for(let x=a;x<=b;x++){const e=legEnd(x,cy,lh,2.2);f.push(e?e.y:-1);if(e&&e.bare)bare[x]=1}
-      // 中央から外へたどり、急に下がる所（足のたての輪郭）は使わない
-      {const m=f.length>>1;for(const s of[1,-1]){let last=-1,lq=0;for(let q=m;q>=0&&q<f.length;q+=s){if(f[q]<0)continue;if(last>=0&&f[q]-last>5*Math.abs(q-lq))f[q]=-1;else{last=f[q];lq=q}}}}
-      const seen=f.filter(v=>v>=0),fb=seen.length>f.length*.3?med(seen):cy;
-      const near=i=>{for(let q=0;q<f.length;q++){if(f[i-q]>=0)return f[i-q];if(f[i+q]>=0)return f[i+q]}return fb};
-      c.cut=x=>seen.length>f.length*.3?near(Math.max(0,Math.min(f.length-1,x-a)))+1:cy;
-      if(Object.keys(bare).length)for(const x in bare)seam.push([+x,c.cut(+x)-1]);
-      // 足の断面を、そのままつけ根まで延ばすための情報（胴体の裏に隠れる太もも）
-      let yr=0;for(let x=a;x<=b;x++)yr=Math.max(yr,c.cut(x));yr=Math.min(Math.round(j.f.y-2),yr+Math.round(lh*.12)+3);
-      farTop[k]={yr,lo:Math.round(c.L(yr)-3),hi:Math.round(c.R(yr)-3),y0:Math.round(j.h.y-(c.lo+c.hi)*.35),ax:y=>Math.round(axis(j,y))};
-    }
+const isFar=k=>k===4||k===6;
+// 足の軸の、高さ y での横位置
+const axisX=(j,y)=>j.h.x+(j.f.x-j.h.x)*Math.max(0,Math.min(1,(y-j.h.y)/((j.f.y-j.h.y)||1)));
+const palDist=(a,b)=>Math.hypot(pal[a][0]-pal[b][0],pal[a][1]-pal[b][1],pal[a][2]-pal[b][2]);
+const topKey=n=>{const e=Object.entries(n).sort((a,b)=>b[1]-a[1])[0];return e&&e[0]}; // いちばん多いものの名前
+// 細い横線の下端と太さを、おなかの高さの近くで探す
+function lineAt(x,cy,lh,dn=lh*.3){
+  x=Math.round(x);if(x<0||x>=W)return null;
+  for(let y=Math.round(cy+dn);y>cy-lh*.45;y--)if(ink[y*W+x]){
+    let t=y;while(t>0&&ink[t*W+x])t--;
+    return y-t<=15&&t>3&&mask[(t-3)*W+x]?{y,t:y-t}:null;
   }
-  const ok=(k,x,y)=>{const p=plane[k];if(!p)return true;const c=legCut[k];
+  return null;
+}
+// 列 x を足の中から上へたどり、足が終わる高さ（線の下端、または色の変わり目）を返す
+function legEnd(x,cy,lh,up){
+  if(x<0||x>=W)return null;
+  let y=Math.round(cy+lh*.42);const col={};
+  for(let q=0;q<lh*.3;q++){const i=(y+q|0)*W+x;if(i<W*H&&mask[i]&&!ink[i])col[qi[i]]=(col[qi[i]]||0)+1}
+  const own=topKey(col);if(!own)return null;
+  for(;y>Math.max(4,cy-lh*up);y--){
+    const i=y*W+x;if(!mask[i])continue;
+    if(ink[i]){let t=y;while(t>4&&ink[t*W+x])t--;const a=(t-3)*W+x;if(y-t>15||!mask[a])return null;return{y,color:palDist(qi[a],own)>60}}
+    if(palDist(qi[i],own)>60&&mask[i-3*W]&&palDist(qi[i-3*W],own)>60)return{y,color:true,bare:true};
+  }
+  return null;
+}
+// 手前の足でも、上に線があって胴体と色がちがえば、胴体の裏から出ている足とみなす
+function isCapped(j){
+  if(!j.w||!j.cy)return false;
+  const lh=j.f.y-j.cy,v=[];for(let o=-j.w*.5;o<=j.w*.5;o++)v.push(legEnd(Math.round(j.h.x+o),j.cy,lh,.5));
+  const n=v.filter(Boolean);return n.length>v.length*.7&&n.filter(q=>q.color).length>n.length*.6;
+}
+// 足の軸から片側 (s=-1 は左、1 は右) の幅を、高さ y の関数で返す。
+// つま先ではなく、つけ根のすぐ下で測り、太さが変わる足にも合うよう、高さごとの幅を直線で近似する
+function legSide(j,cy,lh,s){
+  const v=[];
+  for(let f=.2;f<.64;f+=.04){
+    const y=Math.round(cy+lh*f),x0=Math.round(axisX(j,y));let q=0,hit=false;
+    for(;q<j.w*1.9;q++){const x=x0+s*q;if(x<0||x>=W||!mask[y*W+x])break;if(q>j.w*.35&&ink[y*W+x])hit=true;else if(hit)break}
+    v.push([y,q]);
+  }
+  const sl=[];for(let a=0;a<v.length;a++)for(let b=a+3;b<v.length;b++)sl.push((v[b][1]-v[a][1])/((v[b][0]-v[a][0])||1));
+  const m=Math.max(-.5,Math.min(.5,med(sl))),q0=med(v.map(([y,q])=>q-m*y));
+  return y=>Math.max(j.w*.4,Math.min(j.w*1.7,q0+m*Math.max(cy,Math.min(cy+lh*.65,y))))+3;
+}
+// 手前の足に隠れたおなかの線を、左右の線をつないで胴体に描き足すための、線の位置 (c.band)
+function setBellyBand(c,j,lh){
+  const{cy}=c,ax=axisX(j,cy);
+  const find=s=>{const v=[];for(let q=4;q<20;q++){const x=ax+s*((s<0?c.lo:c.hi)+q),l=lineAt(x,cy,lh,Math.max(8,lh*.12));if(l&&mask[(l.y-l.t-2)*W+Math.round(x)])v.push(l)}return v.length>2?{y:med(v.map(l=>l.y)),t:med(v.map(l=>l.t))}:null};
+  const l=find(-1),r=find(1);c.nl=!!l;c.nr=!!r;
+  const a=l||r||{y:cy,t:4},b=r||l||{y:cy,t:4};
+  for(const e of[a,b]){e.y=Math.min(Math.max(e.y,Math.round(cy-lh*.08)),Math.round(cy+Math.max(6,lh*.1)));e.t=Math.min(e.t,9)}
+  c.band=x=>{const f=Math.max(0,Math.min(1,(x-ax+c.lo)/(c.lo+c.hi)));return{y:Math.round(a.y+(b.y-a.y)*f),t:Math.max(2,Math.round(a.t+(b.t-a.t)*f))}};
+}
+// 奥の足は、上を横切る線（おなかや胸の線）より下だけ。線そのものは胴体のもの。境目の高さが c.cut
+function setFarCut(c,k,j,lh){
+  const{cy}=c,ax=axisX(j,cy),a=Math.round(ax-j.w*.7),b=Math.round(ax+j.w*.7),f=[],bare=[];
+  for(let x=a;x<=b;x++){const e=legEnd(x,cy,lh,2.2);f.push(e?e.y:-1);if(e&&e.bare)bare.push(x)}
+  // 中央から外へたどり、急に下がる所（足のたての輪郭）は使わない
+  const m=f.length>>1;
+  for(const s of[1,-1]){let last=-1,lq=0;for(let q=m;q>=0&&q<f.length;q+=s){if(f[q]<0)continue;if(last>=0&&f[q]-last>5*Math.abs(q-lq))f[q]=-1;else{last=f[q];lq=q}}}
+  const seen=f.filter(v=>v>=0),found=seen.length>f.length*.3;
+  const near=i=>{for(let q=0;q<f.length;q++){if(f[i-q]>=0)return f[i-q];if(f[i+q]>=0)return f[i+q]}return med(seen)};
+  c.cut=x=>found?near(Math.max(0,Math.min(f.length-1,x-a)))+1:cy;
+  for(const x of bare)seam.push([x,c.cut(x)-1]);
+  // 足の断面を、そのままつけ根まで延ばすための情報（胴体の裏に隠れる太もも）
+  let yr=0;for(let x=a;x<=b;x++)yr=Math.max(yr,c.cut(x));yr=Math.min(Math.round(j.f.y-2),yr+Math.round(lh*.12)+3);
+  farTop[k]={yr,lo:Math.round(c.L(yr)-3),hi:Math.round(c.R(yr)-3),y0:Math.round(j.h.y-(c.lo+c.hi)*.35),ax:y=>Math.round(axisX(j,y))};
+}
+// 足 k の、胴体との境目と幅を測る。大きさを測れない足は null
+function measureLeg(k){
+  const j=J[k],far=isFar(k)||isCapped(j);if(!j.w||!j.cy)return null;
+  back[k]=far;
+  const cy=Math.min(j.cy,j.f.y-4),lh=j.f.y-cy,c={far,cy,w:j.w+1,deep:cy+Math.max(9,lh*.18)};
+  c.L=legSide(j,cy,lh,-1);c.R=legSide(j,cy,lh,1);c.lo=c.L(cy);c.hi=c.R(cy);
+  legExt[k]={lo:y=>c.L(y)+2,hi:y=>c.R(y)+2,ax:y=>axisX(j,y)};
+  if(far)setFarCut(c,k,j,lh);else setBellyBand(c,j,lh);
+  return c;
+}
+const unit=(a,b)=>{const l=Math.hypot(b.x-a.x,b.y-a.y)||1;return{x:(b.x-a.x)/l,y:(b.y-a.y)/l}};
+// 画素 (x,y) がパーツ k になってよいかを調べる関数を作る
+function makeAllowed(L,cuts){
+  // その画素から下へ、絵がどこまで続いているか
+  const N=W*H,runB=new Int16Array(N);for(let i=N-1;i>=0;i--)if(mask[i])runB[i]=i+W<N&&mask[i+W]?runB[i+W]:(i/W|0);
+  const plane={};for(const k of L)plane[k]=[J[k].h,unit(J[k].h,J[k].f)];
+  return(k,x,y)=>{
+    const p=plane[k];if(!p)return true;const c=cuts[k];
     if(!c)return(x-p[0].x)*p[1].x+(y-p[0].y)*p[1].y>0;
     if(c.far?y<=c.cut(x):y<=p[0].y)return false;
     // 足の幅の外では、下まで伸びている列だけが足。それ以外はおなか
-    const dx=x-axis(J[k],y),e=x+Math.sign(dx)*16;if((dx<0?-dx<=c.L(y):dx<=c.R(y))||(y>c.cy&&runB[y*W+x]>c.deep))return true;
+    const dx=x-axisX(J[k],y),e=x+Math.sign(dx)*16;if((dx<0?-dx<=c.L(y):dx<=c.R(y))||(y>c.cy&&runB[y*W+x]>c.deep))return true;
     // 外側の輪郭（すぐ外が背景）は、足と一緒に動かす
-    return y<=c.cy+4&&Math.abs(dx)<c.w*1.7&&(e<0||e>=W||!mask[y*W+e])};
-  under=new Uint8Array(N);
-  const q=[];
-  const put=(k,x,y)=>{x|=0;y|=0;if(x<0||y<0||x>=W||y>=H)return;const i=y*W+x;if(mask[i]&&lab[i]===NONE&&ok(k,x,y)){lab[i]=k;q.push(i)}};
+    return y<=c.cy+4&&Math.abs(dx)<c.w*1.7&&(e<0||e>=W||!mask[y*W+e]);
+  };
+}
+// 骨の線や頭の円など、確実にそのパーツだとわかる所に色を置く
+function seedParts(L,cuts,allowed){
+  const put=(k,x,y)=>{x|=0;y|=0;if(x<0||y<0||x>=W||y>=H)return;const i=y*W+x;if(mask[i]&&lab[i]===NONE&&allowed(k,x,y))lab[i]=k};
   const line=(k,a,b)=>{const n=Math.ceil(Math.hypot(b.x-a.x,b.y-a.y))||1;for(let i=0;i<=n;i++)for(const o of[0,1])put(k,a.x+(b.x-a.x)*i/n+o,a.y+(b.y-a.y)*i/n)};
   for(const k of L){line(k,J[k].h,J[k].k);line(k,J[k].k,J[k].f)}
   if($('tail').checked)line(2,J.tail,J.tip);
   line(1,J.neck,J.head);const R=Math.hypot(J.head.x-J.neck.x,J.head.y-J.neck.y)*.7;
   for(let y=-R;y<R;y++)for(let x=-R;x<R;x++)if(x*x+y*y<R*R)put(1,J.head.x+x,J.head.y+y);
-  const d=dirOf(),hips=L.map(k=>{const c=legCut[k],p=J[k].h;return c&&c.far?{x:p.x,y:Math.min(p.y,c.cut(Math.round(p.x))-4)}:p}).sort((a,b)=>d*(b.x-a.x)),c=mk(W,H),g=c.getContext('2d');
-  const c0={x:(J.tail.x+J.neck.x+hips[0].x+hips[hips.length-1].x)/4,y:(hips[0].y+hips[hips.length-1].y)/2},inn=p=>({x:p.x+(c0.x-p.x)*.22,y:p.y+(c0.y-p.y)*.22}),bt=inn(J.tail),bn=inn(J.neck);
-  g.beginPath();for(const p of[bt,bn,hips[0],hips[hips.length-1]])g.lineTo(p.x,p.y);g.fill();
-  /* 塗りつぶしの下端は、奥の足の上の線を越えない */const bd=g.getImageData(0,0,W,H).data;for(let i=0;i<N;i++)if(bd[i*4+3]>128)put(0,i%W,i/W);
+  // 胴体：しっぽ・首・前後のつけ根を結ぶ四角形。下端は、奥の足の上の線を越えない
+  const d=dirOf(),hips=L.map(k=>{const c=cuts[k],p=J[k].h;return c&&c.far?{x:p.x,y:Math.min(p.y,c.cut(Math.round(p.x))-4)}:p}).sort((a,b)=>d*(b.x-a.x)),h0=hips[0],h1=hips[hips.length-1];
+  const mid={x:(J.tail.x+J.neck.x+h0.x+h1.x)/4,y:(h0.y+h1.y)/2},inner=p=>({x:p.x+(mid.x-p.x)*.22,y:p.y+(mid.y-p.y)*.22}),bt=inner(J.tail),bn=inner(J.neck);
+  const g=mk(W,H).getContext('2d');g.beginPath();for(const p of[bt,bn,h0,h1])g.lineTo(p.x,p.y);g.fill();
+  const bd=g.getImageData(0,0,W,H).data;for(let i=0;i<W*H;i++)if(bd[i*4+3]>128)put(0,i%W,i/W);
   line(0,bt,bn);
-  // 線をまたぐのは「遠い」とみなし、描かれた輪郭に沿って分ける
+}
+// 置いた色を近い順に広げる。線をまたぐのは「遠い」とみなし、描かれた輪郭に沿って分ける
+function growParts(allowed){
+  const N=W*H,soft={1:[J.neck,unit(J.neck,J.head),1.5],2:[J.tail,unit(J.tail,J.tip),3]}; // 頭としっぽは、つけ根より後ろへ広がりにくくする
   const grow=strict=>{
     const Q=1024,bk=Array.from({length:Q},()=>[]),dist=new Int32Array(N).fill(1e9);let left=0;
     for(let i=0;i<N;i++)if(lab[i]!==NONE){dist[i]=0;bk[0].push(i);left++}
-    for(let t=0;left>0;t++){const b=bk[t%Q];for(let s=0;s<b.length;s++){left--;const i=b[s];if(dist[i]!==t)continue;const x=i%W,y=i/W|0,k=lab[i];
-      for(let a=-1;a<2;a++)for(let c=-1;c<2;c++){const u=x+a,v=y+c;if((!a&&!c)||u<0||v<0||u>=W||v>=H)continue;const j=v*W+u;if(!mask[j]||(strict&&!ok(k,u,v)))continue;
-        let w=a&&c?3:2;if(ink[j])w+=240;const p=soft[k];if(p&&(u-p[0].x)*p[1].x+(v-p[0].y)*p[1].y<0)w=w*p[2]|0;
-        if(t+w<dist[j]){dist[j]=t+w;lab[j]=k;bk[(t+w)%Q].push(j);left++}}}b.length=0}
+    for(let t=0;left>0;t++){
+      const b=bk[t%Q];
+      for(let s=0;s<b.length;s++){
+        left--;const i=b[s];if(dist[i]!==t)continue;const x=i%W,y=i/W|0,k=lab[i];
+        for(let a=-1;a<2;a++)for(let c=-1;c<2;c++){
+          const u=x+a,v=y+c;if((!a&&!c)||u<0||v<0||u>=W||v>=H)continue;
+          const j=v*W+u;if(!mask[j]||(strict&&!allowed(k,u,v)))continue;
+          let w=a&&c?3:2;if(ink[j])w+=240;
+          const p=soft[k];if(p&&(u-p[0].x)*p[1].x+(v-p[0].y)*p[1].y<0)w=w*p[2]|0;
+          if(t+w<dist[j]){dist[j]=t+w;lab[j]=k;bk[(t+w)%Q].push(j);left++}
+        }
+      }
+      b.length=0;
+    }
   };
-  grow(true);{const left=[];for(let i=0;i<N;i++)if(mask[i]&&lab[i]===NONE)left.push(i);if(left.length)grow(false)}
-  // つけ根からおなかの線まで、足の幅の中はすべて足にする
-  for(const k of L){const c=legCut[k];if(!c||c.far)continue;for(let y=Math.max(0,Math.ceil(J[k].h.y));y<=c.cy+(J[k].f.y-c.cy)*.4&&y<H;y++){const ax=axis(J[k],y);for(let x=Math.max(0,Math.ceil(ax-c.L(y)));x<=Math.min(W-1,ax+c.R(y));x++){const i=y*W+x;if(lab[i]===0&&ov[i]===NONE)lab[i]=k}}}
-  for(const k of L){const c=legCut[k];if(!c||c.far)continue;const ax=axis(J[k],c.cy),lh=J[k].f.y-c.cy;for(let x=Math.max(1,Math.round(ax-c.lo-14));x<Math.min(W-1,ax+c.hi+14);x++){const y0=c.band(x).y+3;for(let y=y0;y<c.cy+lh*.7;y++){const i=y*W+x;if(lab[i]===0&&ov[i]===NONE)lab[i]=k}}}
-  // おなかの線の下に残った、奥の足の輪郭の根元（出っぱり）を胴体から外す
-  for(const k of L){const c=legCut[k];if(!c||!c.far)continue;const lh=J[k].f.y-c.cy,ax=axis(J[k],c.cy),a=Math.round(ax-c.lo-26),b=Math.round(ax+c.hi+26),v=[];
-    for(let x=a;x<=b;x++){const l=lineAt(x,c.cy,lh*1.2);v.push(l?l.y:null)}
-    for(let x=a+8;x<=b-8;x++){if(x<0||x>=W)continue;let lim=-1;for(let q=-13;q<=0;q++){let mn=1e9,n=0;for(let z=0;z<=13;z++){const e=v[x-a+q+z];if(e!=null){mn=Math.min(mn,e);n++}}if(n>4)lim=Math.max(lim,mn)}if(lim<0)continue;lim++;
-      for(let y=lim+1;y<c.cy+lh*.6;y++){const i=y*W+x;if(lab[i]===0&&ov[i]===NONE&&(ink[i]||y>lim+3)){const d=x-ax;lab[i]=d>=-c.lo&&d<=c.hi?k:NONE}}}}
-  uc=new Uint8Array(N).fill(255);keep=new Uint8Array(N);const keepAt=(c,j,i)=>{const d=i%W-axis(j,i/W|0);return(d<0?c.nl:c.nr)?1:0};
-  for(const k of L){const c=legCut[k];if(!c||c.far)continue;const lh=J[k].f.y-c.cy,ax=axis(J[k],c.cy),n={};for(let x=Math.max(0,Math.round(ax-c.lo-24));x<Math.min(W,ax+c.hi+24);x++)if(x<ax-c.lo-3||x>ax+c.hi+3)for(let y=Math.round(c.cy-lh*.45);y<c.cy-5;y++){const i=y*W+x;if(lab[i]===0&&!ink[i])n[qi[i]]=(n[qi[i]]||0)+1}
-    const b=Object.entries(n).sort((a,b)=>b[1]-a[1])[0];c.fill=b?+b[0]:255}
-  const thigh=i=>{const c=legCut[lab[i]];if(!c||c.far)return 0;const y=i/W|0,b=c.band(i%W);const h=J[lab[i]].h.y;return y>b.y?0:y>b.y-b.t?2:y<h+(c.cy-h)*.55?3:1};
-  for(let i=0;i<N;i++)if(mask[i]&&(under[i]=thigh(i))){uc[i]=legCut[lab[i]].fill;keep[i]=keepAt(legCut[lab[i]],J[lab[i]],i)}
-  for(const k of L){const c=legCut[k];if(!c||c.far)continue;const lh=J[k].f.y-c.cy,ax=axis(J[k],c.cy);for(let x=Math.max(1,Math.round(ax-c.lo-9));x<Math.min(W-1,ax+c.hi+9);x++){const b=c.band(x);for(let y=Math.round(c.cy-lh*.6);y<=b.y;y++){const i=y*W+x;if(!mask[i]||under[i]||!(lab[i]>2&&lab[i]<7||lab[i]===NONE&&ov[i]===NONE))continue;let by=b.y;if(x<ax-c.lo||x>ax+c.hi){const o=legCut[lab[i]];if(o&&o.far&&o!==c){const t=o.cut(x);if(by>t+10)continue;by=Math.min(by,t+1)}}if(y<=by){under[i]=y>by-b.t?2:1;uc[i]=c.fill;keep[i]=keepAt(c,J[k],i)}}}}
-  for(let i=0;i<N;i++){if(!mask[i])lab[i]=NONE;else if(lab[i]===NONE)lab[i]=0;if(ov[i]!==NONE)lab[i]=ov[i]===ERASE?NONE:(mask[i]?(two()&&(ov[i]===4||ov[i]===6)?ov[i]-1:ov[i]):NONE)}
+  grow(true);
+  for(let i=0;i<N;i++)if(mask[i]&&lab[i]===NONE){grow(false);break} // どこにも入らなかった所は、条件をゆるめて広げる
+}
+// 手前の足：つけ根からおなかの線まで、足の幅の中はすべて足にする
+function fillNearLeg(j,k,c){
+  const lh=j.f.y-c.cy,take=i=>{if(lab[i]===0&&ov[i]===NONE)lab[i]=k};
+  for(let y=Math.max(0,Math.ceil(j.h.y));y<=c.cy+lh*.4&&y<H;y++){const ax=axisX(j,y);for(let x=Math.max(0,Math.ceil(ax-c.L(y)));x<=Math.min(W-1,ax+c.R(y));x++)take(y*W+x)}
+}
+// 手前の足：おなかの線より下に残った胴体を、足に入れる
+function fillBelowBelly(j,k,c){
+  const ax=axisX(j,c.cy),lh=j.f.y-c.cy;
+  for(let x=Math.max(1,Math.round(ax-c.lo-14));x<Math.min(W-1,ax+c.hi+14);x++)for(let y=c.band(x).y+3;y<c.cy+lh*.7;y++){const i=y*W+x;if(lab[i]===0&&ov[i]===NONE)lab[i]=k}
+}
+// 奥の足：おなかの線の下に残った、輪郭の根元（出っぱり）を胴体から外す
+function trimFarRoot(j,k,c){
+  const lh=j.f.y-c.cy,ax=axisX(j,c.cy),a=Math.round(ax-c.lo-26),b=Math.round(ax+c.hi+26),v=[];
+  for(let x=a;x<=b;x++){const l=lineAt(x,c.cy,lh*1.2);v.push(l?l.y:null)}
+  for(let x=a+8;x<=b-8;x++){
+    if(x<0||x>=W)continue;let lim=-1;
+    for(let q=-13;q<=0;q++){let mn=1e9,n=0;for(let z=0;z<=13;z++){const e=v[x-a+q+z];if(e!=null){mn=Math.min(mn,e);n++}}if(n>4)lim=Math.max(lim,mn)}
+    if(lim<0)continue;lim++;
+    for(let y=lim+1;y<c.cy+lh*.6;y++){const i=y*W+x;if(lab[i]===0&&ov[i]===NONE&&(ink[i]||y>lim+3)){const d=x-ax;lab[i]=d>=-c.lo&&d<=c.hi?k:NONE}}
+  }
+}
+// 手前の足の後ろに描き足す胴体を決める。under は種類（1:地の色 2:おなかの線 3:つけ根の上のほう）、uc は色、keep は絵の端でも残すかどうか
+function markUnder(L,cuts){
+  const N=W*H,near=L.filter(k=>cuts[k]&&!cuts[k].far);
+  under=new Uint8Array(N);uc=new Uint8Array(N).fill(255);keep=new Uint8Array(N);
+  const mark=(i,kind,k)=>{const c=cuts[k],d=i%W-axisX(J[k],i/W|0);under[i]=kind;uc[i]=c.fill;keep[i]=(d<0?c.nl:c.nr)?1:0};
+  // 足のすぐ横の、胴体の地の色
+  for(const k of near){
+    const c=cuts[k],lh=J[k].f.y-c.cy,ax=axisX(J[k],c.cy),n={};
+    for(let x=Math.max(0,Math.round(ax-c.lo-24));x<Math.min(W,ax+c.hi+24);x++)if(x<ax-c.lo-3||x>ax+c.hi+3)for(let y=Math.round(c.cy-lh*.45);y<c.cy-5;y++){const i=y*W+x;if(lab[i]===0&&!ink[i])n[qi[i]]=(n[qi[i]]||0)+1}
+    c.fill=+(topKey(n)??255);
+  }
+  // 手前の足の中
+  for(let i=0;i<N;i++){
+    const k=lab[i],c=cuts[k];if(!mask[i]||!c||c.far)continue;
+    const y=i/W|0,b=c.band(i%W),h=J[k].h.y;if(y>b.y)continue;
+    mark(i,y>b.y-b.t?2:y<h+(c.cy-h)*.55?3:1,k);
+  }
+  // 手前の足のすぐ横にある、ほかの足の中
+  for(const k of near){
+    const c=cuts[k],lh=J[k].f.y-c.cy,ax=axisX(J[k],c.cy);
+    for(let x=Math.max(1,Math.round(ax-c.lo-9));x<Math.min(W-1,ax+c.hi+9);x++){
+      const b=c.band(x);
+      for(let y=Math.round(c.cy-lh*.6);y<=b.y;y++){
+        const i=y*W+x;if(!mask[i]||under[i]||!(lab[i]>2&&lab[i]<7||lab[i]===NONE&&ov[i]===NONE))continue;
+        let by=b.y;
+        if(x<ax-c.lo||x>ax+c.hi){const o=cuts[lab[i]];if(o&&o.far&&o!==c){const t=o.cut(x);if(by>t+10)continue;by=Math.min(by,t+1)}}
+        if(y<=by)mark(i,y>by-b.t?2:1,k);
+      }
+    }
+  }
+}
+// 手でぬり分けた所を優先し、残りは胴体にする
+function applyPaint(){
+  for(let i=0;i<W*H;i++){
+    const o=ov[i];
+    if(!mask[i]||o===ERASE)lab[i]=NONE;
+    else if(o!==NONE)lab[i]=two()&&isFar(o)?o-1:o;
+    else if(lab[i]===NONE)lab[i]=0;
+  }
+}
+function segment(){
+  const L=drawnLegs(),cuts={};
+  lab=new Uint8Array(W*H).fill(NONE);farTop={};legExt={};seam=[];back={};
+  for(const k of L){const c=measureLeg(k);if(c)cuts[k]=c}
+  const allowed=makeAllowed(L,cuts);
+  seedParts(L,cuts,allowed);growParts(allowed);
+  const each=(far,f)=>{for(const k of L)if(cuts[k]&&cuts[k].far===far)f(J[k],k,cuts[k])};
+  each(false,fillNearLeg);each(false,fillBelowBelly);each(true,trimFarRoot);
+  markUnder(L,cuts);
+  applyPaint();
 }
 
 /* ---- 減色 ---- */
