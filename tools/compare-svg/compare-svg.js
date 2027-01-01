@@ -27,11 +27,29 @@ const change = (page, id, value) => page.evaluate(([id, value]) => {
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }, [id, value]);
 const click = (page, selector) => page.evaluate(s => document.querySelector(s).click(), selector);
+// 編集画面の上を、画面の幅と高さに対する割合 (0〜1) の位置でなぞる
+const drag = (page, points) => page.evaluate(points => {
+  const cv = document.getElementById('cv'), r = cv.getBoundingClientRect();
+  cv.setPointerCapture = () => {};
+  const fire = (type, [x, y]) => cv.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * x, clientY: r.top + r.height * y }));
+  fire('pointerdown', points[0]);
+  for (const p of points.slice(1)) fire('pointermove', p);
+  fire('pointerup', points.at(-1));
+}, points);
+const paint = async (page, color, points) => {
+  await page.evaluate(() => { document.getElementById('fix').open = true; });
+  await click(page, '#mP');
+  await click(page, `#sws [data-k="${color}"]`);
+  await drag(page, points);
+};
 const EDITS = [
   ['足の数を切り替える', async page => change(page, 'legs', await page.inputValue('#legs') === '2' ? '4' : '2')],
   ['しっぽの動きを切り替える', async page => change(page, 'tail', !await page.isChecked('#tail'))],
   ['自動でやり直す', page => click(page, '#auto')],
   ['元に戻す', page => click(page, '#undo')],
+  ['足をぬり直す', page => paint(page, 3, [[.45, .5], [.55, .7]])],
+  ['一部を消す', page => paint(page, 9, [[.3, .5], [.5, .55]])],
+  ['関節を動かす', async page => { await click(page, '#mJ'); await drag(page, [[.3, .6], [.34, .62]]); }],
   ['色の数を5にする', page => change(page, 'cols', 5)],
   ['背景を消さない', page => change(page, 'cut', false)],
 ];
@@ -81,7 +99,9 @@ async function listPictures(browser, file, images) {
 
 // 1つの絵について、{ 場面の名前: [コマごとのSVG] } を返す
 async function capture(browser, file, [name, open]) {
-  const page = await browser.newPage();
+  // 再生を止め、待ち時間を縮めて速くする。書き出す絵には関係しない
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => { const wait = window.setTimeout; window.setTimeout = (f, t) => wait(f, Math.min(t || 0, 10)); });
   const errors = [], result = {};
   page.on('pageerror', e => errors.push(e.message));
   await page.route(/^https?:/, r => r.abort()); // フォントは結果に関係しないので読まない
