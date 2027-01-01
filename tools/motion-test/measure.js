@@ -25,7 +25,26 @@ function colorsOnEdge({ W, H, src, mask }, fills) {
   return new Set([...count].filter(([, n]) => n > 4).map(([c]) => c));
 }
 
-window.measureFrame = (walker, svg) => {
+// もとの絵で、足の線がおなかの線より上に描いてある所。コマと同じ並びのまま、パーツを動かさずに置いて調べる。
+// 返すもの: { 足の番号: [{ u: つけ根からの横の位置, h: おなかの線からの高さ }] }。パーツを作り直すまで使い回す
+const drawnLines = new WeakMap();
+function linesInPicture(walker, groups, partOf) {
+  if (!drawnLines.has(walker.parts)) {
+    const path = l => 'M' + l.map(p => p.join(' ')).join('L') + 'Z',
+      still = groups.map(({ k, paths }) => {
+        const part = partOf(k);
+        return `<g>${part.paths
+          .map((q, i) => `<path fill="${paths[i].fill}" stroke="${paths[i].fill}" stroke-width="0.8" d="${q.l.map(path).join('')}"/>`)
+          .join('')}</g>`;
+      });
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${walker.W}" height="${walker.H}">${still.join('')}</svg>`;
+    drawnLines.set(walker.parts, measureFrame(walker, svg, groups.map(g => g.k)));
+  }
+  return drawnLines.get(walker.parts);
+}
+
+// still は、動かさずに置いた絵を調べるときの、パーツの並び。このときだけ、linesInPicture の結果を返す
+window.measureFrame = (walker, svg, still) => {
   const { BODY, HEAD, TAIL, FRONT_NEAR, FRONT_FAR, HIND_NEAR, HIND_FAR } = makeWalker.PART;
   const LEGS = [FRONT_NEAR, FRONT_FAR, HIND_NEAR, HIND_FAR];
   const ZOOM = 2; // SVGの1を、この数の画素にして調べる
@@ -40,12 +59,13 @@ window.measureFrame = (walker, svg) => {
   const signOf = new Map(walker.parts.map(p => [p.paths.map(q => q.l.reduce((s, l) => s + l.length, 0)).join(), p.k]));
   const twoLegs = walker.drawnLegs().length === 2,
     seen = new Set();
-  const groups = [...doc.querySelectorAll('g')].map(g => {
+  const groups = [...doc.querySelectorAll('g')].map((g, n) => {
     const paths = [...g.querySelectorAll('path')].map(p => ({
       d: p.getAttribute('d'),
       fill: p.getAttribute('fill'),
       width: +p.getAttribute('stroke-width'),
     }));
+    if (still) return { k: still[n], paths };
     let k = signOf.get(paths.map(p => corners(p.d)).join());
     if (k === undefined) throw new Error('どのパーツか分からない絵があります');
     // 足が2本の絵では、奥の足は手前の足と同じ形で、先に描かれる
@@ -165,6 +185,15 @@ window.measureFrame = (walker, svg) => {
   const found = [];
   const add = (check, what, size, at) => found.push({ check, what, size: +(size / line).toFixed(2), ...at });
 
+  // もとの絵でも、輪郭の線の色が描いてある画素か（動かさずに置いた絵だけで使う）
+  const shades = [...new Set(groups.flatMap(({ paths }) => paths.map(p => p.fill)))].map(c => [c, [1, 3, 5].map(n => parseInt(c.slice(n, n + 2), 16))]),
+    darks = new Set(groups.map(({ paths }) => inkOf(paths)));
+  const isDrawn = i => {
+    const at = (Math.round(((i / W) | 0) / ZOOM - 1) * walker.W + Math.round((i % W) / ZOOM - 1)) * 4,
+      far = ([, v]) => v.reduce((s, n, z) => s + (n - walker.src[at + z]) ** 2, 0);
+    return darks.has(shades.reduce((a, b) => (far(b) < far(a) ? b : a))[0]);
+  };
+
   /* ---- 足の離れ ---- */
   const pieces = islands(i => top[i] >= 0).sort((a, b) => b.length - a.length);
   for (const p of pieces.slice(1)) {
@@ -230,6 +259,7 @@ window.measureFrame = (walker, svg) => {
     add('線の切れ端', '輪郭の線が途切れた', line - Math.min(...b.map(i => left.get(i))), spot(b));
 
   /* ---- おなかの線のずれ ---- */
+  if (still && !hasBelly) return {};
   if (hasBelly) {
     const shown = [...bottom].filter(([x, y]) => top[y * W + x] === BODY);
     // 線がない列
@@ -262,19 +292,34 @@ window.measureFrame = (walker, svg) => {
         for (let v = Math.max(0, y - margin); v <= Math.min(H - 1, y + margin); v++)
           nearEdge.fill(1, v * W + Math.max(0, x - margin), v * W + Math.min(W, x + margin + 1));
       }
-    for (const s of islands(i => {
-      const b = bottom.get(i % W);
-      return (
-        b !== undefined &&
-        ((i / W) | 0) < b - line &&
+    const SWAY = 3; // 足と一緒に、線の端が横へ動いてよい幅（線の太さを1とする）
+    const roots = { [HIND_NEAR]: ends[0], [FRONT_NEAR]: ends[1] },
+      // 足 k のつけ根からおなかのほうへ進んだ距離と、おなかの線からの高さ。どちらも線の太さを1とする
+      place = i => ({
+        u: ((i % W) - roots[top[i]]) * Math.sign(to + from - 2 * roots[top[i]]) / line,
+        h: (bottom.get(i % W) - line - ((i / W) | 0)) / line,
+      }),
+      sticking = i =>
+        bottom.has(i % W) &&
+        ((i / W) | 0) < bottom.get(i % W) - line &&
         ink[i] &&
         (top[i] === FRONT_NEAR || top[i] === HIND_NEAR) &&
-        !nearEdge[i]
-      );
-    })) {
-      const over = Math.max(...s.map(i => bottom.get(i % W) - line - ((i / W) | 0)));
-      add('おなかの線のずれ', '足の線がおなかの線の上に出た', over, spot(s));
+        !nearEdge[i];
+    if (still) {
+      const out = {};
+      for (let i = 0; i < N; i++) if (sticking(i) && isDrawn(i)) (out[top[i]] ??= []).push(place(i));
+      return out;
     }
+    // もとの絵で、近くの同じ高さまで線が描いてあれば、そこまでは突き出しではない
+    const drawn = linesInPicture(walker, groups, k => walker.parts.find(p => p.k === k) || walker.parts.find(p => p.k === k - 1)),
+      tops = {};
+    const over = i => {
+      const { u, h } = place(i),
+        column = (tops[top[i]] ??= new Map());
+      if (!column.has(i % W)) column.set(i % W, Math.max(0, ...(drawn[top[i]] || []).filter(p => Math.abs(p.u - u) <= SWAY).map(p => p.h)));
+      return (h - column.get(i % W)) * line;
+    };
+    for (const s of islands(i => sticking(i) && over(i) > 0)) add('おなかの線のずれ', '足の線がおなかの線の上に出た', Math.max(...s.map(over)), spot(s));
   }
   return found;
 };
