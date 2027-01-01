@@ -1,0 +1,271 @@
+// ページの中で動く。1コマ分のSVGを画素にして、3つの点を測る。
+// 長さはすべて「輪郭の線の太さ」を1とした値にするので、絵の大きさには左右されない。
+// 返すもの: [{ check: 見る点, what: 何が起きたか, size: 大きさ, x, y: SVGの中の位置 }]
+
+// もとの絵で、輪郭の線なしに背景と接している色（首輪など）。そこに線がないのは、途切れではない
+function colorsOnEdge({ W, H, src, mask }, fills) {
+  const rgb = c => [1, 3, 5].map(n => parseInt(c.slice(n, n + 2), 16)),
+    colors = [...new Set(fills)].map(c => [c, rgb(c)]),
+    count = new Map();
+  for (let y = 3; y < H - 3; y++)
+    for (let x = 3; x < W - 3; x++) {
+      const i = y * W + x;
+      // ふちの画素は色がにじむので、2つ内側の色を見る
+      if (!mask[i] || ![1, -1, W, -W].some(o => mask[i + o * 2] && !mask[i - o])) continue;
+      const o = [1, -1, W, -W].find(o => mask[i + o * 2] && !mask[i - o]),
+        at = (i + o * 2) * 4;
+      let best = Infinity,
+        color;
+      for (const [c, v] of colors) {
+        const d = v.reduce((s, n, z) => s + (n - src[at + z]) ** 2, 0);
+        if (d < best) [best, color] = [d, c];
+      }
+      count.set(color, (count.get(color) || 0) + 1);
+    }
+  return new Set([...count].filter(([, n]) => n > 4).map(([c]) => c));
+}
+
+window.measureFrame = (walker, svg) => {
+  const { BODY, HEAD, TAIL, FRONT_NEAR, FRONT_FAR, HIND_NEAR, HIND_FAR } = makeWalker.PART;
+  const LEGS = [FRONT_NEAR, FRONT_FAR, HIND_NEAR, HIND_FAR];
+  const ZOOM = 2; // SVGの1を、この数の画素にして調べる
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
+  const W = Math.ceil(doc.getAttribute('width') * ZOOM) + 4,
+    H = Math.ceil(doc.getAttribute('height') * ZOOM) + 4,
+    N = W * H;
+
+  /* ---- どのパーツの絵かを調べる ---- */
+  // 線の曲がり角の数は、パーツごとに決まっていて、動かしても変わらない
+  const corners = d => (d.match(/Q/g) || []).length;
+  const signOf = new Map(walker.parts.map(p => [p.paths.map(q => q.l.reduce((s, l) => s + l.length, 0)).join(), p.k]));
+  const twoLegs = walker.drawnLegs().length === 2,
+    seen = new Set();
+  const groups = [...doc.querySelectorAll('g')].map(g => {
+    const paths = [...g.querySelectorAll('path')].map(p => ({
+      d: p.getAttribute('d'),
+      fill: p.getAttribute('fill'),
+      width: +p.getAttribute('stroke-width'),
+    }));
+    let k = signOf.get(paths.map(p => corners(p.d)).join());
+    if (k === undefined) throw new Error('どのパーツか分からない絵があります');
+    // 足が2本の絵では、奥の足は手前の足と同じ形で、先に描かれる
+    if (twoLegs && LEGS.includes(k) && !seen.has(k)) {
+      seen.add(k);
+      k++;
+    }
+    return { k, paths };
+  });
+
+  /* ---- 画素にする ---- */
+  const light = c => parseInt(c.slice(1, 3), 16) + parseInt(c.slice(3, 5), 16) + parseInt(c.slice(5, 7), 16);
+  const inkOf = paths => paths.reduce((a, b) => (light(b.fill) < light(a.fill) ? b : a)).fill; // いちばん暗い色が輪郭
+  const canvas = new OffscreenCanvas(W, H),
+    g = canvas.getContext('2d', { willReadFrequently: true });
+  g.lineJoin = 'round';
+  const bordering = colorsOnEdge(walker, groups.flatMap(({ paths }) => paths.map(p => p.fill)));
+  const top = new Int8Array(N).fill(-1), // いちばん手前に見えているパーツ
+    ink = new Uint8Array(N), // 見えているのが輪郭の線か
+    bare = new Uint8Array(N), // 見えているのが、輪郭の線で囲んでおくべき色か
+    alone = {}; // パーツごとの、重なりを考えない形。1は地、2は輪郭の線
+  for (const { k, paths } of groups) {
+    const own = (alone[k] = new Uint8Array(N)),
+      dark = inkOf(paths);
+    for (const p of paths) {
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, W, H);
+      g.setTransform(ZOOM, 0, 0, ZOOM, 2, 2);
+      g.lineWidth = p.width;
+      const path = new Path2D(p.d);
+      g.fill(path);
+      g.stroke(path);
+      const a = g.getImageData(0, 0, W, H).data;
+      for (let i = 0; i < N; i++)
+        if (a[i * 4 + 3] > 127) {
+          top[i] = k;
+          ink[i] = p.fill === dark ? 1 : 0;
+          bare[i] = ink[i] || k === HEAD || k === TAIL || bordering.has(p.fill) ? 0 : 1;
+          own[i] = 1 + ink[i];
+        }
+    }
+  }
+  const body = alone[BODY];
+  if (!body) throw new Error('胴体がありません');
+
+  /* ---- 道具 ---- */
+  // つながった画素のかたまり。ok は、調べる画素か。ななめもつながりとみなす
+  const islands = ok => {
+    const done = new Uint8Array(N),
+      out = [];
+    for (let s = 0; s < N; s++) {
+      if (done[s] || !ok(s)) continue;
+      done[s] = 1;
+      const list = [s];
+      for (let n = 0; n < list.length; n++) {
+        const i = list[n],
+          x = i % W;
+        for (let dy = -W; dy <= W; dy += W)
+          for (let dx = -1; dx <= 1; dx++) {
+            const j = i + dy + dx;
+            if (x + dx < 0 || x + dx >= W || j < 0 || j >= N || done[j] || !ok(j)) continue;
+            done[j] = 1;
+            list.push(j);
+          }
+      }
+      out.push(list);
+    }
+    return out;
+  };
+  const middle = a => (a.length ? [...a].sort((p, q) => p - q)[a.length >> 1] : 0);
+  const spot = list => ({
+    x: (list.reduce((s, i) => s + (i % W), 0) / list.length - 2) / ZOOM,
+    y: (list.reduce((s, i) => s + ((i / W) | 0), 0) / list.length - 2) / ZOOM,
+  });
+  const extent = list => {
+    let [x0, x1, y0, y1] = [W, 0, H, 0];
+    for (const i of list) {
+      const x = i % W,
+        y = (i / W) | 0;
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+    return Math.max(x1 - x0, y1 - y0) + 1;
+  };
+
+  /* ---- おなかの線と、線の太さ ---- */
+  // 胴体と重なっている所の中央を、足のつけ根とみなす。見つからなければ null
+  const rootX = k => {
+    const xs = [];
+    if (alone[k]) for (let i = 0; i < N; i++) if (alone[k][i] && body[i]) xs.push(i % W);
+    return xs.length ? middle(xs) : null;
+  };
+  const ends = [rootX(HIND_NEAR), rootX(FRONT_NEAR)];
+  const hasBelly = ends[0] !== null && ends[1] !== null,
+    from = Math.min(...ends),
+    to = Math.max(...ends);
+  const bottom = new Map(); // 列ごとの、胴体の下の端
+  if (hasBelly)
+    for (let x = from; x <= to; x++)
+      for (let y = H - 1; y >= 0; y--)
+        if (body[y * W + x]) {
+          bottom.set(x, y);
+          break;
+        }
+  const thick = [];
+  for (const [x, y] of bottom) {
+    let n = 0;
+    while (body[(y - n) * W + x] === 2) n++;
+    if (n) thick.push(n);
+  }
+  const line = middle(thick) || 6 * ZOOM; // 輪郭の線の太さ
+  // 色と色の境目にできる、目に見えないほど小さな穴はふさぐ
+  for (const hole of islands(i => top[i] < 0))
+    if (hole.length < (line / 3) ** 2) for (const i of hole) top[i] = top[i - 1] >= 0 ? top[i - 1] : BODY;
+  const found = [];
+  const add = (check, what, size, at) => found.push({ check, what, size: +(size / line).toFixed(2), ...at });
+
+  /* ---- 足の離れ ---- */
+  const pieces = islands(i => top[i] >= 0).sort((a, b) => b.length - a.length);
+  for (const p of pieces.slice(1)) {
+    const size = extent(p),
+      legs = p.filter(i => LEGS.includes(top[i])).length;
+    // 線の太さの3倍より大きな足のかたまりは、足そのものが離れたとみなす
+    if (legs * 2 > p.length && size > line * 3) add('足の離れ', '足が体から離れた', size, spot(p));
+    else add('線の切れ端', '離れた切れ端', size, spot(p));
+  }
+  // 足と胴体の重なりの幅が、足の太さの半分より細ければ、ちぎれかけている
+  for (const k of LEGS) {
+    if (!alone[k]) continue;
+    const rows = new Map(),
+      shared = new Set();
+    for (let i = 0; i < N; i++)
+      if (alone[k][i]) {
+        const y = (i / W) | 0;
+        rows.set(y, (rows.get(y) || 0) + 1);
+        if (body[i]) shared.add(i % W);
+      }
+    const missing = middle([...rows.values()]) / 2 - shared.size;
+    if (missing > 0) {
+      const y = Math.min(...rows.keys()),
+        list = [];
+      for (let x = 0; x < W; x++) if (alone[k][y * W + x]) list.push(y * W + x);
+      add('足の離れ', 'つけ根の重なりが足りない', missing, spot(list));
+    }
+  }
+  // 胴体の中（背中の線とおなかの線の間）で、背景や奥の足がのぞいている所
+  const roof = new Map(); // 列ごとの、胴体の上の端
+  for (let i = 0; i < N; i++) if (body[i] && !roof.has(i % W)) roof.set(i % W, (i / W) | 0);
+  for (const hole of islands(i => {
+    const x = i % W,
+      y = (i / W) | 0;
+    return bottom.has(x) && y > roof.get(x) && y < bottom.get(x) - line && (top[i] < 0 || top[i] === FRONT_FAR || top[i] === HIND_FAR);
+  })) {
+    const touch = new Set(hole.flatMap(i => [top[i - 1], top[i + 1], top[i - W], top[i + W]]));
+    if (hole.length >= (line / 3) ** 2 && touch.has(BODY)) add('足の離れ', '足と体の間のすき間', extent(hole), spot(hole));
+  }
+
+  /* ---- 線の切れ端 ---- */
+  // 背景と接する所で、輪郭の線が細くなった所。大きさは、線の太さのうち欠けた割合（1なら、線がまったくない）。
+  // 頭としっぽは、足の動きで変わらないので見ない
+  const half = Math.round(line / 2),
+    left = new Map(); // 残っている線の太さ
+  for (let i = 0; i < N; i++) {
+    if (top[i] < 0 || !(top[i - 1] < 0 || top[i + 1] < 0 || top[i - W] < 0 || top[i + W] < 0)) continue;
+    let d = Infinity;
+    for (let dy = -half; dy <= half; dy++)
+      for (let dx = -half; dx <= half; dx++) if (bare[i + dy * W + dx]) d = Math.min(d, Math.hypot(dx, dy));
+    if (d <= half) left.set(i, d);
+  }
+  for (const b of islands(i => left.has(i)))
+    add('線の切れ端', '輪郭の線が途切れた', line - Math.min(...b.map(i => left.get(i))), spot(b));
+
+  /* ---- おなかの線のずれ ---- */
+  if (hasBelly) {
+    const shown = [...bottom].filter(([x, y]) => top[y * W + x] === BODY);
+    // 線がない列
+    for (const gap of islands(i => {
+      const x = i % W,
+        y = (i / W) | 0;
+      return bottom.get(x) === y && top[i] === BODY && !ink[i] && !ink[i - 2 * W];
+    }))
+      add('おなかの線のずれ', 'おなかの線が途切れた', extent(gap), spot(gap));
+    // 線の太さの半分だけ横へ進む間の、高さの変わり方。いちばん大きい所だけを見る
+    const reach = Math.max(1, Math.round(line / 2));
+    let step = 0,
+      at = 0;
+    for (const [x, y] of shown) {
+      const next = bottom.get(x + reach);
+      if (next === undefined || top[next * W + x + reach] !== BODY) continue;
+      if (Math.abs(next - y) > step) {
+        step = Math.abs(next - y);
+        at = y * W + x;
+      }
+    }
+    if (step) add('おなかの線のずれ', 'おなかの線の段', step, spot([at]));
+    // 足の内側の線が、おなかの線より上に突き出た所。外側の輪郭に近い線は除く
+    const nearEdge = new Uint8Array(N),
+      margin = Math.round(line * 1.5);
+    for (let i = 0; i < N; i++)
+      if (top[i] < 0 && (top[i - 1] >= 0 || top[i + 1] >= 0 || top[i - W] >= 0 || top[i + W] >= 0)) {
+        const x = i % W,
+          y = (i / W) | 0;
+        for (let v = Math.max(0, y - margin); v <= Math.min(H - 1, y + margin); v++)
+          nearEdge.fill(1, v * W + Math.max(0, x - margin), v * W + Math.min(W, x + margin + 1));
+      }
+    for (const s of islands(i => {
+      const b = bottom.get(i % W);
+      return (
+        b !== undefined &&
+        ((i / W) | 0) < b - line &&
+        ink[i] &&
+        (top[i] === FRONT_NEAR || top[i] === HIND_NEAR) &&
+        !nearEdge[i]
+      );
+    })) {
+      const over = Math.max(...s.map(i => bottom.get(i % W) - line - ((i / W) | 0)));
+      add('おなかの線のずれ', '足の線がおなかの線の上に出た', over, spot(s));
+    }
+  }
+  return found;
+};
