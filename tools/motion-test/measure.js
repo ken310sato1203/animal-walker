@@ -202,7 +202,16 @@ window.measureFrame = (walker, svg) => {
     return bottom.has(x) && y > roof.get(x) && y < bottom.get(x) - line && (top[i] < 0 || top[i] === FRONT_FAR || top[i] === HIND_FAR);
   })) {
     const touch = new Set(hole.flatMap(i => [top[i - 1], top[i + 1], top[i - W], top[i + W]]));
-    if (hole.length >= (line / 3) ** 2 && touch.has(BODY)) add('足の離れ', '足と体の間のすき間', extent(hole), spot(hole));
+    // 背中の上の空までつながっている所は、しっぽや頭の横の背景で、すき間ではない
+    const sky = hole.some(i => [i - 1, i + 1].some(j => top[j] < 0 && roof.has(j % W) && ((j / W) | 0) <= roof.get(j % W)));
+    // 胴体の中だけにある、線の太さの3分の1より細いものは、色と色の境目
+    const inHole = new Set(hole),
+      wide = Math.max(2, Math.round(line / 3)),
+      seam = [...touch].every(k => k === BODY || top[hole[0]] === k) && !hole.some(i => {
+        for (let dy = 0; dy < wide; dy++) for (let dx = 0; dx < wide; dx++) if (!inHole.has(i + dy * W + dx)) return false;
+        return true;
+      });
+    if (hole.length >= (line / 3) ** 2 && touch.has(BODY) && !sky && !seam) add('足の離れ', '足と体の間のすき間', extent(hole), spot(hole));
   }
 
   /* ---- 線の切れ端 ---- */

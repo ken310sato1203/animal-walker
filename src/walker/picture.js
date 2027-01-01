@@ -119,7 +119,8 @@ let ink,
   seams = [],
   back = {},
   farTop = {},
-  legExt = {};
+  legExt = {},
+  thighEnd = {}; // 太ももの斜めの線が、おなかの線に届く所
 function findInk() {
   const N = W * H,
     R = INK.radius;

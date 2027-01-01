@@ -117,6 +117,7 @@ function moveLeg(k, t, g, d, size, body) {
       z = rotate(v[0] * scale, v[1], angle);
     return [to[0] + z[0], to[1] + z[1]];
   };
+  const end = thighEnd[twin ? nearOf(k) : k];
   const inner = Math.sign(J[isFront(k) ? HIND_NEAR : FRONT_NEAR].h.x - j.h.x); // 足の内側（おなかのほう）の向き
   const bend = (x, y) => {
     const start = body.move(x, y);
@@ -130,6 +131,11 @@ function moveLeg(k, t, g, d, size, body) {
     const f = rotate(x - j.f.x, y - j.f.y, toe);
     p = mix(p, [foot[0] + f[0], foot[1] + f[1]], smooth(-ankle, 0, (x - j.f.x) * ux + (y - j.f.y) * uy));
     if (chub) p = mix(p, slideThickLeg(j, foot, body.dy, start, x, y), chub);
+    // 太ももの斜めの線の端は、おなかの線から離れないように、胴体の動きに近づける
+    if (end) {
+      const near = smooth(0, 1, (x - end.from) / (end.to - end.from)) * (1 - smooth(end.y, end.y + end.low, y));
+      p = mix(p, start, EDGE.thighHold * near);
+    }
     return p;
   };
   return (x, y) => {
