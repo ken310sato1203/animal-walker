@@ -270,6 +270,10 @@ function makeWalker({ cfg, mk }) {
     rounds: 6, // 選んだ色を、まわりの色の平均に寄せる回数
     lineDiff: 48, // 輪郭の色との差がこれより小さければ、輪郭の色にそろえる
     island: 14, // これより小さな色の島は、まわりの色に混ぜる（画素の数）
+    fadeMix: 0.75, // 線の色に、ほかの色をこの割合まで混ぜた色を、線がかすれた色の候補にする
+    fadeOff: 30, // そのとき、混ぜた色からずれてよい色の差
+    fadeGap: 60, // 線の途中がかすれたとみなす広さの上限（画素の数）
+    fadeVary: 12, // 明るさのばらつきがこれより小さければ、わざと薄い色で描いた線とみなす
   };
   const SHAPE = {
     overlap: 7, // つなぎ目を重ねる幅（画素の数）
@@ -1694,6 +1698,36 @@ function makeWalker({ cfg, mk }) {
   }
 
   /* ---- 減色 ---- */
+  // クレヨンなどの線がかすれた所は、線の色とまわりの色が混ざって、別の薄い色になる。線の色 line にそろえて、線が切れて見えないようにする
+  function joinFaded(line) {
+    const from = palette[line],
+      gap = (a, b) => a.map((v, z) => v - b[z]),
+      dot = (a, b) => a.reduce((n, v, z) => n + v * b[z], 0);
+    // 線の色に、ほかの色を混ぜた色か
+    const mixed = palette.map((c, i) => {
+      const v = gap(c, from);
+      return palette.some((other, j) => {
+        if (i === line || j === i || j === line) return false;
+        const u = gap(other, from),
+          t = dot(u, v) / dot(u, u);
+        return t > 0 && t < COLOR.fadeMix && Math.hypot(...v.map((x, z) => x - t * u[z])) < COLOR.fadeOff;
+      });
+    });
+    const light = i => brightness(src[i * 4], src[i * 4 + 1], src[i * 4 + 2]),
+      onLine = i => ink[i] && colorAt[i] === line,
+      faded = [];
+    eachIsland(
+      j => ink[j] && mixed[colorAt[j]],
+      c => {
+        const l = c.map(light).sort((a, b) => a - b);
+        if (median(l) - l[0] < COLOR.fadeVary) return;
+        // 線の途中にある小さな切れ目か、線の色に近い暗さが残っている線
+        const between = c.length <= COLOR.fadeGap && c.some(i => around(i).some(j => j >= 0 && onLine(j)));
+        if (between || l[0] - brightness(...from) < COLOR.lineDiff) faded.push(...c);
+      },
+    );
+    for (const i of faded) colorAt[i] = line;
+  }
   function quantize() {
     const N = W * H,
       K = cfg.cols,
@@ -1805,6 +1839,7 @@ function makeWalker({ cfg, mk }) {
           brightness(...p) < brightness(...palette[m]),
       );
       for (let i = 0; i < N; i++) if (ink[i] && near[colorAt[i]]) colorAt[i] = m;
+      joinFaded(m);
     }
     // 小さな色の島をまわりの色に混ぜる
     eachIsland(
@@ -1910,6 +1945,13 @@ function makeWalker({ cfg, mk }) {
             if (n < 0 ? seen(at) : hidden(at) && hidden(at - SHAPE.fringe * W)) q[at] = colorAt[from];
           }
         }
+    // 太ももの線は、上が胴体、下が足に分かれる。分かれ目で線が細くならないように、胴体の線を足の裏へ少しのばす
+    let ends = [];
+    for (let i = W; i < W * (H - 1); i++) if (lab[i] === BODY && !under[i] && ink[i] && q[i] === dark) ends.push(i);
+    for (let t = 0; t < SHAPE.lineOverlap; t++) {
+      ends = [...new Set(ends.flatMap(i => [i + W - 1, i + W, i + W + 1]))].filter(i => hidden(i) && ink[i] && colorAt[i] === dark);
+      for (const i of ends) q[i] = dark;
+    }
     // 奥の足に接する線のふちに残った、足の色のにじみを、線の色にそろえる
     for (let i = W * 4; i < W * (H - 3); i++)
       if (lab[i] === BODY && !under[i] && [1, 2, 3].some(n => isFar(lab[i + n * W])) && [1, 2, 3, 4].some(n => colorAt[i - n * W] === dark))
