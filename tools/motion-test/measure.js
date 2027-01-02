@@ -43,21 +43,20 @@ function linesInPicture(walker, groups, partOf) {
   return drawnLines.get(walker.parts);
 }
 
+// 同じ曲がり角の、もとの絵での位置 (a) と、コマの中での位置 (b)
+function cornerPairs(part, group) {
+  if (!part || !group) return [];
+  return part.paths.flatMap(({ l }, i) => {
+    const b = [...group.paths[i].d.matchAll(/Q(\S+) (\S+)/g)].map(m => [+m[1], +m[2]]);
+    return l.flat().map((a, n) => ({ a, b: b[n] }));
+  });
+}
+
 // しっぽの形が、もとの絵からどれだけくずれたか。線の曲がり角がどこへ動いたかを、しっぽの太さほどの範囲ごとに調べる。
 // 返すもの: いちばんくずれた所の { size: 伸び縮みした割合（0.5なら、半分に細くなったか、1.5倍に広がった）, x, y }
 function tailChange(walker, groups, partOf) {
   const { BODY, TAIL } = makeWalker.PART,
-    pointsOf = d => [...d.matchAll(/Q(\S+) (\S+)/g)].map(m => [+m[1], +m[2]]);
-  // 同じ曲がり角の、もとの絵での位置 (a) と、コマの中での位置 (b)
-  const pairs = k => {
-    const part = partOf(k),
-      group = groups.find(g => g.k === k);
-    if (!part || !group) return [];
-    return part.paths.flatMap(({ l }, i) => {
-      const b = pointsOf(group.paths[i].d);
-      return l.flat().map((a, n) => ({ a, b: b[n] }));
-    });
-  };
+    pairs = k => cornerPairs(partOf(k), groups.find(g => g.k === k));
   // もとの絵で o から r より近い曲がり角の動きに合う、伸び縮みの割合 [いちばん縮んだ向き, いちばん伸びた向き]
   const stretch = (list, o, r) => {
     const near = list.filter(({ a }) => Math.hypot(a[0] - o[0], a[1] - o[1]) < r);
@@ -322,9 +321,26 @@ window.measureFrame = (walker, svg, still) => {
   }
 
   // 奥の足のつけ根で、外側の線が体に届く前に内側へずれて、段の上に背景がのぞいている所。
-  // 大きさは、線の端が急に内側へずれた幅（線の太さの何倍か）。足の曲がりによるなだらかなずれは数えない
+  // 大きさは、線の端が急に内側へずれた幅（線の太さの何倍か）。足の曲がりによるなだらかなずれは数えない。
+  // 段は、描き足したつけ根と、もとの絵に見えている足との境目にできる。段の上の端も、もとの絵で見えている足の中なら、
+  // 足の甲のくびれなど、絵に描いてある形なので数えない
   for (const k of [FRONT_FAR, HIND_FAR]) {
     if (!alone[k]) continue;
+    const corners = still ? [] : cornerPairs(walker.parts.find(p => p.k === k), groups.find(g => g.k === k));
+    // コマの画素 (x,y) のすぐ上の曲がり角が、もとの絵で見えている足の中にあるか
+    const isVisible = (x, y) => {
+      const [u, v] = [(x - 2) / ZOOM, (y - 2) / ZOOM];
+      let best = Infinity,
+        at;
+      for (const { a, b } of corners) {
+        const d = Math.hypot(b[0] - u, b[1] - v);
+        if (b[1] <= v && d < best) [best, at] = [d, a];
+      }
+      if (!at) return false;
+      const row = Math.floor(at[1]) * walker.W;
+      for (let n = -2; n <= 2; n++) if (walker.lab[row + Math.round(at[0]) + n] === k) return true;
+      return false;
+    };
     const rise = Math.max(1, Math.round((line * 2) / 3)); // この高さの間のずれを見る
     for (const side of [-1, 1]) {
       const edge = new Map(); // 高さごとの、足の外側の端
@@ -343,7 +359,7 @@ window.measureFrame = (walker, svg, still) => {
         const [above, here, below] = [y - rise, y, y + rise].map(v => edge.get(v));
         if (above === undefined || below === undefined) continue;
         const shift = side * (here - above) - Math.max(0, side * (below - here));
-        if (shift <= worst || top[y * W + here] !== k) continue;
+        if (shift <= worst || top[y * W + here] !== k || isVisible(above, y - rise)) continue;
         // 段のすぐ上が背景で、その上に体がある所だけ（ひざや足先の曲がりは数えない）
         let up = y;
         while (up > 0 && top[up * W + here] === k) up--;
