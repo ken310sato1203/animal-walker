@@ -96,6 +96,27 @@ function paintBehindThighs() {
     }
   return q;
 }
+// 奥の足の上で、胴体の下の端がせまい幅だけ下へ突き出ていれば、両側の高さにそろえて削る（後ろには奥の足がある）
+function trimBodySpurs(m) {
+  for (const ext of Object.values(farTop)) {
+    const from = Math.max(1, ext.ax(ext.yr) - ext.lo),
+      to = Math.min(W - 2, ext.ax(ext.yr) + ext.hi),
+      bottom = [];
+    for (let x = from; x <= to; x++) {
+      let y = Math.min(H - 1, ext.cut(x) + EDGE.maxLine);
+      while (y > 0 && !m[y * W + x]) y--;
+      bottom.push(y);
+    }
+    const n = SHAPE.spur;
+    for (let x = from + n; x <= to - n; x++) {
+      // x を含む、幅 n のどの範囲でも下まで届いていない分が、突き出た所
+      let keepTo = 0;
+      for (let a = x - from - n + 1; a <= x - from; a++) keepTo = Math.max(keepTo, Math.min(...bottom.slice(a, a + n)));
+      if (bottom[x - from] - keepTo > EDGE.maxLine) continue;
+      for (let y = bottom[x - from]; y > keepTo && ov[y * W + x] === NONE; y--) m[y * W + x] = 0;
+    }
+  }
+}
 // パーツ k に分けた画素。1つもなければ null
 function pixelsOf(k) {
   const m = new Uint8Array(W * H);
@@ -162,6 +183,15 @@ function extendThigh({ k, m, q }, ext) {
     last = row.length - 1 - [...row].reverse().findIndex(v => v >= 0);
   if (first >= 0) for (let i = first + 1; i < last; i++) if (row[i] < 0) row[i] = row[i - 1];
   if (first < 0) return;
+  // 断面の途中にある、端の輪郭より細い線は、となりの足の線のふちなので、地の色にする（縦の線になって残らないように）
+  let edge = first;
+  while (edge < last && row[edge] === dark) edge++;
+  for (let o = edge, n; o < last; o += n) {
+    n = 1;
+    if (row[o] !== dark) continue;
+    while (o + n <= last && row[o + n] === dark) n++;
+    if (o + n <= last && n < edge - first) row.fill(row[o - 1], o, o + n);
+  }
   const at = (y, o) => ext.ax(y) + o - ext.lo,
     left = outlineShift(k, ext, -1, y => at(y, first)),
     right = outlineShift(k, ext, 1, y => at(y, last)),
@@ -390,6 +420,7 @@ function buildParts() {
     if (!m) continue;
     const ext = farTop[k], // 胴体の裏から出ている足だけにある
       shape = { k, m, q: k === BODY ? bodyColors : ext ? colorAt.slice() : colorAt };
+    if (k === BODY) trimBodySpurs(m);
     // 胴体は、頭との境目の線も描く
     if (k === BODY) for (let t = 0; t < 6; t++) widen(m, i => ink[i] && lab[i] === HEAD);
     if (ext) {

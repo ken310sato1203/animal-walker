@@ -524,6 +524,19 @@ function splitSharedLine(k) {
   for (let i = 0; i < W * H; i++) if (lab[i] === k && outline[i] && around(i).some(j => j >= 0 && lab[j] === far) && extra(i)) starts.push(i);
   for (const i of spread(starts, extra).flat()) lab[i] = far;
 }
+// 手前の足の線のふちが、奥の足の側に細く残っていれば、手前の足に戻す（奥の足の線に付いて、突起に見えないように）
+function returnLineRim(k) {
+  const isLine = i => lab[i] === k + 1 && outline[i],
+    block = [0, 1, 2].flatMap(a => [0, 1, 2].map(b => a * W + b)),
+    thick = new Uint8Array(W * H); // ふつうの太さの線の中
+  for (let i = 0; i < W * (H - 2) - 2; i++) if (block.every(o => isLine(i + o))) for (const o of block) thick[i + o] = 1;
+  eachIsland(
+    i => isLine(i) && !thick[i],
+    c => {
+      if (c.some(i => around(i).some(j => j >= 0 && lab[j] === k))) for (const i of c) if (ov[i] === NONE) lab[i] = k;
+    },
+  );
+}
 // 手前の足のすぐ横で、奥の足との間の背景が、おなかの線の高さまで食い込んでいる所。足が動くと、おなかの線が途切れて背景がのぞくので、
 // 足の中の線 (c.band) から、食い込みの先に見えている線までをつなぐ。つなぐ範囲と線の高さを c.bridges に入れる
 function bridgeWedge(j, k, c) {
@@ -690,6 +703,7 @@ function segment() {
   each(true, trimFarRoot);
   dropSlivers(L);
   each(false, (j, k) => splitSharedLine(k));
+  each(false, (j, k) => returnLineRim(k));
   each(false, bridgeWedge);
   markUnder(L, cuts);
   applyPaint();
