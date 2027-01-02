@@ -117,6 +117,35 @@ function trimBodySpurs(m) {
     }
   }
 }
+// 手前の足の線のふちが、奥の足 k の側に細く残っていれば消す（奥の足の線に付いて、突起に見えないように）。
+// つけ根を描き足す高さでは形から外して描き直し、それより下では地の色で塗る
+function hideLineRim({ k, m, q }, ext) {
+  const isLine = i => lab[i] === k && outline[i],
+    block = [0, 1, 2].flatMap(a => [0, 1, 2].map(b => a * W + b)),
+    thick = new Uint8Array(W * H), // ふつうの太さの線の中
+    R = SHAPE.fringe;
+  for (let i = 0; i < W * (H - 2) - 2; i++) if (block.every(o => isLine(i + o))) for (const o of block) thick[i + o] = 1;
+  // いちばん近い、奥の足の地の色
+  const ground = i => {
+    let best = Infinity,
+      color = q[i];
+    for (let a = -R; a <= R; a++)
+      for (let b = -R; b <= R; b++) {
+        const j = i + a * W + b;
+        if (lab[j] === k && !ink[j] && Math.hypot(a, b) < best) [best, color] = [Math.hypot(a, b), colorAt[j]];
+      }
+    return color;
+  };
+  eachIsland(
+    i => isLine(i) && !thick[i],
+    c => {
+      if (c.some(i => around(i).some(j => j >= 0 && lab[j] === nearOf(k)))) for (const i of c)
+        if (ov[i] !== NONE) continue;
+        else if (i < ext.yr * W) m[i] = 0;
+        else q[i] = ground(i);
+    },
+  );
+}
 // パーツ k に分けた画素。1つもなければ null
 function pixelsOf(k) {
   const m = new Uint8Array(W * H);
@@ -424,6 +453,7 @@ function buildParts() {
     // 胴体は、頭との境目の線も描く
     if (k === BODY) for (let t = 0; t < 6; t++) widen(m, i => ink[i] && lab[i] === HEAD);
     if (ext) {
+      if (isFar(k)) hideLineRim(shape, ext);
       extendThigh(shape, ext);
       completeHiddenLeg(shape, ext);
     }

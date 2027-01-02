@@ -1522,19 +1522,6 @@ function makeWalker({ cfg, mk }) {
     for (let i = 0; i < W * H; i++) if (lab[i] === k && outline[i] && around(i).some(j => j >= 0 && lab[j] === far) && extra(i)) starts.push(i);
     for (const i of spread(starts, extra).flat()) lab[i] = far;
   }
-  // 手前の足の線のふちが、奥の足の側に細く残っていれば、手前の足に戻す（奥の足の線に付いて、突起に見えないように）
-  function returnLineRim(k) {
-    const isLine = i => lab[i] === k + 1 && outline[i],
-      block = [0, 1, 2].flatMap(a => [0, 1, 2].map(b => a * W + b)),
-      thick = new Uint8Array(W * H); // ふつうの太さの線の中
-    for (let i = 0; i < W * (H - 2) - 2; i++) if (block.every(o => isLine(i + o))) for (const o of block) thick[i + o] = 1;
-    eachIsland(
-      i => isLine(i) && !thick[i],
-      c => {
-        if (c.some(i => around(i).some(j => j >= 0 && lab[j] === k))) for (const i of c) if (ov[i] === NONE) lab[i] = k;
-      },
-    );
-  }
   // 手前の足のすぐ横で、奥の足との間の背景が、おなかの線の高さまで食い込んでいる所。足が動くと、おなかの線が途切れて背景がのぞくので、
   // 足の中の線 (c.band) から、食い込みの先に見えている線までをつなぐ。つなぐ範囲と線の高さを c.bridges に入れる
   function bridgeWedge(j, k, c) {
@@ -1701,7 +1688,6 @@ function makeWalker({ cfg, mk }) {
     each(true, trimFarRoot);
     dropSlivers(L);
     each(false, (j, k) => splitSharedLine(k));
-    each(false, (j, k) => returnLineRim(k));
     each(false, bridgeWedge);
     markUnder(L, cuts);
     applyPaint();
@@ -1955,6 +1941,35 @@ function makeWalker({ cfg, mk }) {
         for (let y = bottom[x - from]; y > keepTo && ov[y * W + x] === NONE; y--) m[y * W + x] = 0;
       }
     }
+  }
+  // 手前の足の線のふちが、奥の足 k の側に細く残っていれば消す（奥の足の線に付いて、突起に見えないように）。
+  // つけ根を描き足す高さでは形から外して描き直し、それより下では地の色で塗る
+  function hideLineRim({ k, m, q }, ext) {
+    const isLine = i => lab[i] === k && outline[i],
+      block = [0, 1, 2].flatMap(a => [0, 1, 2].map(b => a * W + b)),
+      thick = new Uint8Array(W * H), // ふつうの太さの線の中
+      R = SHAPE.fringe;
+    for (let i = 0; i < W * (H - 2) - 2; i++) if (block.every(o => isLine(i + o))) for (const o of block) thick[i + o] = 1;
+    // いちばん近い、奥の足の地の色
+    const ground = i => {
+      let best = Infinity,
+        color = q[i];
+      for (let a = -R; a <= R; a++)
+        for (let b = -R; b <= R; b++) {
+          const j = i + a * W + b;
+          if (lab[j] === k && !ink[j] && Math.hypot(a, b) < best) [best, color] = [Math.hypot(a, b), colorAt[j]];
+        }
+      return color;
+    };
+    eachIsland(
+      i => isLine(i) && !thick[i],
+      c => {
+        if (c.some(i => around(i).some(j => j >= 0 && lab[j] === nearOf(k)))) for (const i of c)
+          if (ov[i] !== NONE) continue;
+          else if (i < ext.yr * W) m[i] = 0;
+          else q[i] = ground(i);
+      },
+    );
   }
   // パーツ k に分けた画素。1つもなければ null
   function pixelsOf(k) {
@@ -2263,6 +2278,7 @@ function makeWalker({ cfg, mk }) {
       // 胴体は、頭との境目の線も描く
       if (k === BODY) for (let t = 0; t < 6; t++) widen(m, i => ink[i] && lab[i] === HEAD);
       if (ext) {
+        if (isFar(k)) hideLineRim(shape, ext);
         extendThigh(shape, ext);
         completeHiddenLeg(shape, ext);
       }
