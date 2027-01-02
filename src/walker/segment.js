@@ -524,6 +524,59 @@ function splitSharedLine(k) {
   for (let i = 0; i < W * H; i++) if (lab[i] === k && outline[i] && around(i).some(j => j >= 0 && lab[j] === far) && extra(i)) starts.push(i);
   for (const i of spread(starts, extra).flat()) lab[i] = far;
 }
+// 手前の足のすぐ横で、奥の足との間の背景が、おなかの線の高さまで食い込んでいる所。足が動くと、おなかの線が途切れて背景がのぞくので、
+// 足の中の線 (c.band) から、食い込みの先に見えている線までをつなぐ。つなぐ範囲と線の高さを c.bridges に入れる
+function bridgeWedge(j, k, c) {
+  const ax = legAxisX(j, c.cy),
+    lh = j.f.y - c.cy;
+  c.bridges = [];
+  if (onlyTwoLegs()) return;
+  for (const s of [-1, 1]) {
+    const side = s < 0 ? c.lo : c.hi,
+      edge = Math.round(ax + s * side),
+      at = q => lineAt(edge + s * q, c.cy, lh, Math.max(8, lh * 0.12));
+    // 食い込みの先で、線がなめらかに続き始める所
+    let q = 0;
+    const smooth = q => [0, 1, 2, 3].every(n => at(q + n) && Math.abs(at(q + n).y - at(q).y) <= n + 1);
+    while (q < EDGE.wedge && !smooth(q)) q++;
+    if (q === EDGE.wedge) continue;
+    const end = { x: edge + s * q, ...at(q) };
+    // 線のすぐ下の、胴体に入っているふちまでを線の太さとみなして、先の線と段にならないようにする
+    for (let n = 0; n < 4 && lab[(end.y + 1) * W + end.x] === BODY; n++) {
+      end.y++;
+      end.t++;
+    }
+    const start = Math.round(ax + s * (side - (c.lo + c.hi) * EDGE.bridgeFrom)),
+      from = c.band(start),
+      line = x => {
+        const f = (x - start) / (end.x - start);
+        return { y: Math.round(from.y + (end.y - from.y) * f), t: Math.max(2, Math.round(from.t + (end.t - from.t) * f)) };
+      };
+    // 足の中の線をそのまま横へ延ばすと、線の太さごと背景に出る所があるときだけ、つなぐ
+    let wedge = false;
+    for (let x = edge - s * EDGE.legSlack; x !== end.x; x += s) {
+      const b = c.band(x);
+      if (!mask[(b.y - b.t) * W + x]) wedge = true;
+    }
+    if (!wedge) continue;
+    c.bridges.push({ s, start, end: end.x, line });
+    // 足の輪郭の外側の端。足の線がまっすぐ見えている、おなかの線のすぐ下で測る
+    const outer = rowSpans(k, Math.round(c.cy))
+      .slice(0, Math.round(lh * 0.3))
+      .map(r => (s < 0 ? r.left : r.right));
+    const leg = median(outer);
+    for (let x = edge - s * EDGE.legSlack; x !== end.x; x += s) {
+      const b = line(x);
+      for (let y = b.y - b.t - 3; y < c.cy + lh * 0.2; y++) {
+        const i = y * W + x;
+        if (!mask[i] || ov[i] !== NONE) continue;
+        // おなかの線の切れ端は胴体に、線より下に残った胴体は奥の足に戻す
+        if (lab[i] === k && (x - leg) * s > 1 && y <= b.y) lab[i] = BODY;
+        else if (lab[i] === BODY && y > b.y && (x - leg) * s > 1) lab[i] = k + 1;
+      }
+    }
+  }
+}
 // 手前の足の後ろに描き足す胴体を決める。under は種類 (UNDER_…)、underColor は色、keep は絵の端でも残すかどうか
 function markUnder(L, cuts) {
   const N = W * H,
@@ -588,6 +641,19 @@ function markUnder(L, cuts) {
       }
     }
   }
+  // 奥の足との間で、つないだおなかの線と、その上の胴体
+  for (const k of near)
+    for (const { s, start, end, line } of cuts[k].bridges)
+      for (let x = start; x !== end; x += s) {
+        const { y: by, t } = line(x);
+        for (let y = Math.round(J[k].h.y); y <= cuts[k].cy; y++) {
+          const i = y * W + x;
+          if (ov[i] !== NONE) continue;
+          if (y > by) under[i] = 0;
+          else if (y > by - t) mark(i, UNDER_LINE, k);
+          else if (under[i] !== UNDER_HIP) mark(i, UNDER_FILL, k);
+        }
+      }
 }
 // 手でぬり分けた所を優先し、残りは胴体にする
 function applyPaint() {
@@ -624,6 +690,7 @@ function segment() {
   each(true, trimFarRoot);
   dropSlivers(L);
   each(false, (j, k) => splitSharedLine(k));
+  each(false, bridgeWedge);
   markUnder(L, cuts);
   applyPaint();
 }
