@@ -386,6 +386,40 @@ window.measureFrame = (walker, svg, still) => {
   for (const b of islands(i => left.has(i)))
     add('線の切れ端', '輪郭の線が途切れた', line - Math.min(...b.map(i => left.get(i))), spot(b));
 
+  // 手前の足の外側で、胴体の線の端が足の輪郭の外へ飛び出し、そこで急に切れている所。
+  // 大きさは、切れる所で、輪郭の端が急に内側へずれた幅。足の曲がりによるなだらかなずれは数えない
+  for (const k of [FRONT_NEAR, HIND_NEAR]) {
+    if (!alone[k]) continue;
+    for (const side of [-1, 1]) {
+      // 高さごとの、輪郭の端 (x) と、胴体の線が足の外へ出ている幅 (n)。足の外側に胴体の線だけがあり、その先が背景の所だけ
+      const rim = new Map();
+      for (let y = 0; y < H; y++) {
+        let x = side < 0 ? 0 : W - 1,
+          n = 0;
+        while (x >= 0 && x < W && !alone[k][y * W + x]) x -= side;
+        if (x < 0 || x >= W) continue;
+        // 線の端が足から少し浮いていても、その外側までを幅とする
+        for (let m = 1; m <= line * 2; m++) {
+          const i = y * W + x + side * m;
+          if (top[i] >= 0 && !(top[i] === BODY && ink[i])) break;
+          if (top[i] === BODY) n = m;
+        }
+        if (top[y * W + x + side * (n + 1)] < 0) rim.set(y, { x: x + side * n, n });
+      }
+      const rise = Math.max(1, Math.round(line / 2)), // この高さの間のずれを見る
+        // 高さ y か、そのすぐ上で見えている輪郭。切れる所では、足と線の間に地の色がのぞいて、調べられない高さがある
+        at = y => Array.from({ length: rise }, (_, v) => rim.get(y - v)).find(Boolean);
+      for (const [y, { x, n }] of rim) {
+        if (n || !at(y - 1)?.n) continue;
+        // 胴体の線が、足に沿って上へ続いている所だけ（おなかの線のように、横から足に届く線は数えない）
+        if (Array.from({ length: rise * 3 }, (_, v) => at(y - 1 - v)).some(v => !v?.n)) continue;
+        const [near, far] = [at(y - rise).x, at(y - rise * 2).x],
+          shift = side * (near - x) - Math.max(0, side * (far - near));
+        if (shift > 0) add('線の切れ端', '胴体の線の端が飛び出した', shift, spot([y * W + x]));
+      }
+    }
+  }
+
   // 手前の足の枠線に、となりの足の線などがくっついて、外へはみ出した所。足の地の色から、線の太さより遠い線を調べる。
   // ほかのパーツの線に重なる所は線がつながって見えるので、そこから離れた分だけを大きさとする。
   // 胴体の中にある足の線は「おなかの線のずれ」で見るので、胴体の下の端より下だけを見る
@@ -523,6 +557,25 @@ window.measureFrame = (walker, svg, still) => {
     }
     return false;
   };
+  // 奥の足のつけ根で、胴体の線がこぶのように太くなった所。大きさは、線の太さを超えた分。
+  // 足の線が胴体の線に合わさっていると、足が動いたあとに残って見える。胴体は形が変わらないので、もとの絵で奥の足のそばにある所だけを見る
+  if (!still) {
+    const isFar = k => k === FRONT_FAR || k === HIND_FAR,
+      R = Math.ceil(line / ZOOM / scale),
+      { a, b } = onBody[0],
+      atFarLeg = i => {
+        const u = Math.round(a[0] + (((i % W) - 2) / ZOOM - b[0]) / ratio),
+          v = Math.round(a[1] + (((i / W) | 0) / ZOOM - 1 - b[1]) / scale);
+        for (let y = v - R; y <= v + R; y++) for (let x = u - R; x <= u + R; x++) if (isFar(walker.lab[y * walker.W + x])) return true;
+        return false;
+      },
+      fromFill = distancesTo(i => body[i] === 1),
+      // ほかのパーツの線に重なる所は、線がつながって見えるので、そこから離れた分だけを数える
+      fromLine = distancesTo(i => top[i] !== BODY && top[i] >= 0 && ink[i]),
+      over = i => Math.min(fromFill[i] - line, fromLine[i]);
+    for (const s of islands(i => top[i] === BODY && ink[i] && over(i) > 0))
+      if (s.some(atFarLeg)) add('線の切れ端', '胴体の線のこぶ', Math.max(...s.map(over)), spot(s));
+  }
   // もとの絵での、ふつうの線の太さ。おなかの線で測る
   const usual = still ? 0 : middle([...bottom].map(([x, y]) => wasLine(Math.round(y - line / 2) * W + x, [1, 0], true)).filter(Boolean));
   const cuts = new Map();

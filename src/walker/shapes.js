@@ -70,6 +70,7 @@ function paintBehindThighs() {
       else if (under[i] < UNDER_HIP && underColor[i] < NO_COLOR) q[i] = underColor[i];
       else if (ink[i]) q[i] = fill;
     }
+  hideBodyRim();
   // 足の輪郭の線の後ろは、線の外側に見えている色を続けて塗る（足が動いて線がずれても、ちがう色がのぞかないように）
   const seen = i => lab[i] === BODY && !under[i] && !ink[i],
     hidden = i => under[i] && under[i] !== UNDER_LINE;
@@ -103,6 +104,25 @@ function paintBehindThighs() {
     }
   return q;
 }
+// 手前の足の外側の輪郭の後ろに描き足した胴体を、下ほど内側へ引っこめる（足が動いたときに、胴体の線の端が足の外へ飛び出さないように）
+function hideBodyRim() {
+  for (const k of drawnLegs()) {
+    if (farTop[k] || !J[k].cy) continue;
+    for (const s of [-1, 1]) {
+      let top = -1;
+      for (let y = 1; y < J[k].cy; y++) {
+        let x = Math.round(legAxisX(J[k], y));
+        while (x > 0 && x < W - 1 && mask[y * W + x + s]) x += s;
+        if (lab[y * W + x] !== k || !under[y * W + x]) continue;
+        // 足の輪郭の線が、背景に接している所から始める
+        if (top < 0 && !ink[y * W + x]) continue;
+        if (top < 0) top = y;
+        const n = Math.min(SHAPE.rimMax, Math.round((y - top) * SHAPE.rimSlope));
+        for (let o = 0; o < n; o++) if (lab[y * W + x - s * o] === k) under[y * W + x - s * o] = 0;
+      }
+    }
+  }
+}
 // 奥の足の上で、胴体の下の端がせまい幅だけ下へ突き出ていれば、両側の高さにそろえて削る（後ろには奥の足がある）
 function trimBodySpurs(m) {
   const n = SHAPE.spur;
@@ -133,6 +153,40 @@ function trimBodySpurs(m) {
       if (bottom[x - from] - keepTo > EDGE.maxLine) continue;
       for (let y = bottom[x - from]; y > keepTo && ov[y * W + x] === NONE; y--) m[y * W + x] = 0;
     }
+  }
+}
+// 胴体の線に奥の足の線が合わさって太くなった所を、ほかの所と同じ太さに削る（後ろには奥の足がある。足が動いたときに、こぶに見えないように）
+function thinBodyLine(m) {
+  const R = EDGE.maxLine,
+    fill = new Uint8Array(W * H);
+  eachIsland(
+    i => m[i] && !ink[i],
+    c => {
+      if (c.length >= SHAPE.scrap * 5) for (const i of c) fill[i] = 1;
+    },
+  );
+  const depth = i => {
+    let d = Infinity;
+    for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) if (fill[i + a * W + b]) d = Math.min(d, Math.hypot(a, b));
+    return d;
+  };
+  const edge = [];
+  for (let i = W * R; i < W * (H - R); i++)
+    if (m[i] && ink[i] && lab[i] === BODY && !under[i] && around(i).some(j => j >= 0 && !mask[j])) edge.push(depth(i));
+  const line = median(edge.filter(d => d <= R));
+  if (!(line > 0)) return;
+  for (const [k, ext] of Object.entries(farTop)) {
+    const gone = [];
+    for (let y = Math.max(R, ext.y0); y <= Math.min(H - R - 1, ext.yr); y++)
+      for (let x = R; x < W - R; x++) {
+        const i = y * W + x;
+        if (!m[i] || !(lab[i] === BODY || lab[i] === +k) || ov[i] !== NONE || fill[i]) continue;
+        // 足の輪郭の線が、すぐ下へ続いている所だけ
+        let near = false;
+        for (let v = 1; v <= R && !near; v++) for (let o = -3; o <= 3; o++) if (lab[i + v * W + o] === +k) near = true;
+        if (near && depth(i) > line + 1) gone.push(i);
+      }
+    for (const i of gone) m[i] = 0;
   }
 }
 // 手前の足の線のふちが、奥の足 k の側に細く残っていれば消す（奥の足の線に付いて、突起に見えないように）。
@@ -201,9 +255,17 @@ function outlineShift(k, ext, s, edge) {
   const span = EDGE.slopeSpan,
     near = y => median(Array.from({ length: span + 1 }, (_, q) => at.get(y + q)).filter(x => x !== undefined)),
     x0 = near(top),
-    wider = clamp(((x0 - (near(top + span) || x0)) * s) / span, 0, 0.5) * s,
-    above = Math.round(x0 + (wider * span) / 2) - edge(top);
-  return { shift: y => (y < top ? above : (at.get(y) ?? edge(y)) - edge(y)), line: median(lines) || 0 };
+    wider = clamp(((x0 - (near(top + span) || x0)) * s) / span, 0, 1),
+    above = Math.round(x0 + (s * wider * span) / 2) - edge(top);
+  // 見えている線の傾きのまま、体の中を少し上まで延ばす（足を曲げたときに、つけ根で線が角ばらないように）。
+  // rise は、上の端から n 画素上での、外側へずらす幅
+  const rise = [0];
+  for (let n = 1; n <= SHAPE.lean; n++) {
+    const o = Math.min(Math.round(wider * n), rise[n - 1] + 1);
+    // 1画素のはみ出しは、体の線に重なって見えない
+    rise.push(mask[(top - n) * W + edge(top - n) + above + s * (o - 1)] ? o : rise[n - 1]);
+  }
+  return { shift: y => (y < top ? above + s * rise[Math.min(top - y, SHAPE.lean)] : (at.get(y) ?? edge(y)) - edge(y)), line: median(lines) || 0 };
 }
 // 手前の足に隠れて、足の途中の色の境目より下しか見えていない列は、境目より上の色が分からない。
 // 近くの、もっと上まで見えている列の色にそろえる。row は列ごとの色、top は列ごとの見えている上の端、left は左端の列の位置
@@ -497,7 +559,10 @@ function buildParts() {
     if (!m) continue;
     const ext = farTop[k], // 胴体の裏から出ている足だけにある
       shape = { k, m, q: k === BODY ? bodyColors : ext ? colorAt.slice() : colorAt };
-    if (k === BODY) trimBodySpurs(m);
+    if (k === BODY) {
+      trimBodySpurs(m);
+      thinBodyLine(m);
+    }
     // 胴体は、頭との境目の線も描く
     if (k === BODY) for (let t = 0; t < 6; t++) widen(m, i => ink[i] && lab[i] === HEAD);
     if (ext) {
