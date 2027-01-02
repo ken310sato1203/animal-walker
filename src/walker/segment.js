@@ -105,9 +105,9 @@ function setBellyBand(c, k, j, lh) {
     // 足のすぐ横が太ももの斜めの線なら、それがおなかの線に届く所 (skip) から先を見る
     let skip = 0;
     for (let q = 4; q < lh && skip === q - 4; q++) {
-      const a = at(q),
-        b = at(q + 6);
-      if (a && b && a.y - b.y >= 6 * EDGE.thighSlope) skip++;
+      // 出だしは足の線からゆるやかに曲がることがあるので、もっと先までの傾きでも見る
+      const a = at(q);
+      if (a && (skip ? [6] : [6, 12]).some(n => a.y - at(q + n)?.y >= n * EDGE.thighSlope)) skip++;
     }
     if (skip < 6) skip = 0;
     else skip += 4;
@@ -614,8 +614,9 @@ function markUnder(L, cuts) {
       b = c.band(i % W),
       h = J[k].h.y;
     if (y > b.y) continue;
-    // 太ももの斜めの線は、つけ根より上で体と足の両方に描き、切れ目ができないようにする
-    const overlaps = thighEnd[k] && y < h && outline[i];
+    // 太ももの斜めの線は、つけ根より上で体と足の両方に描き、切れ目ができないようにする。反対側の輪郭は、ふつうの足と同じに扱う
+    const e = thighEnd[k],
+      overlaps = e && y < h && outline[i] && ((i % W) - legAxisX(J[k], y)) * (e.to - e.from) > 0;
     mark(i, y > b.y - b.t || overlaps ? UNDER_LINE : y < h + (c.cy - h) * 0.55 ? UNDER_HIP : UNDER_FILL, k);
   }
   // 手前の足のすぐ横にある、ほかの足の中
