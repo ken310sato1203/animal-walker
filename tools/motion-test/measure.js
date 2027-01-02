@@ -401,6 +401,48 @@ window.measureFrame = (walker, svg, still) => {
       add('線の切れ端', '足の枠線からはみ出た', Math.max(...s.map(over)), spot(s));
   }
 
+  // 奥の足の中へ突き出た、短い線や細い線。足の形のふちから、線の太さより内側にある線を調べる。大きさは、線の太さを超えた分。
+  // 手前の足の線のふちが、奥の足に付いて動くとできる。指の線など、もとの絵で手前の足から離れた所に描いてある線は数えない
+  for (const k of [FRONT_FAR, HIND_FAR]) {
+    if (!alone[k] || still) continue;
+    const corners = cornerPairs(walker.parts.find(p => p.k === k), groups.find(g => g.k === k)),
+      fromEdge = distancesTo(i => !alone[k][i]),
+      over = i => fromEdge[i] - line;
+    if (!corners.length) continue; // 足が2本の絵の奥の足は、手前の足の写しなので、ふちは付かない
+    // 突き出た線の曲がり角が、もとの絵で手前の足のすぐそばにあるか
+    const isRim = list => {
+      const { x, y } = spot(list);
+      let best = Infinity,
+        at;
+      for (const { a, b } of corners) {
+        const d = Math.hypot(b[0] - x, b[1] - y);
+        if (d < best) [best, at] = [d, a.map(Math.round)];
+      }
+      const R = 6;
+      for (let v = -R; v <= R; v++) for (let u = -R; u <= R; u++) if (walker.lab[(at[1] + v) * walker.W + at[0] + u] === k - 1) return true;
+      return false;
+    };
+    for (const s of islands(i => top[i] === k && ink[i] && over(i) > 0)) if (isRim(s)) add('線の切れ端', '奥の足の線の突起', Math.max(...s.map(over)), spot(s));
+  }
+  // 奥の足の上で、胴体の下の端が、線の太さの2倍よりせまい幅だけ下へ突き出た所。大きさは、両側より下へ出た高さ
+  if (hasBelly) {
+    const n = Math.round(line * 2),
+      low = x => (x < 0 || x >= W ? -1 : floor[x]);
+    for (const s of islands(i => {
+      const x = i % W,
+        y = (i / W) | 0;
+      if (top[i] !== BODY || !ink[i] || ![FRONT_FAR, HIND_FAR].includes(top[low(x) * W + W + x])) return false;
+      let sides = -1;
+      for (let a = x - n + 1; a <= x; a++) {
+        let least = H;
+        for (let u = a; u < a + n; u++) least = Math.min(least, low(u));
+        sides = Math.max(sides, least);
+      }
+      return y > sides;
+    }))
+      add('線の切れ端', '胴体の線の突起', Math.max(...s.map(i => (i / W) | 0)) - Math.min(...s.map(i => (i / W) | 0)) + 1, spot(s));
+  }
+
   // 胴体に残った線が、手前の足の地の色に切られている所。足の枠線とずれると、ここができる。
   // 大きさは、胴体の線と足の地の色が、足の線をはさまずに接している長さ
   // 背景や奥の足と接する輪郭が細くなった所は「輪郭の線が途切れた」で見るので、そこから線の太さより離れた所だけを見る
