@@ -223,21 +223,52 @@ function raiseHips(body, legs, belly) {
     if (n.w && f.w)
       f.h.y = Math.max(belly - Math.max(0, belly - bk) * HIP.upBodyFar, Math.min(belly - 2, n.h.y + f.gy - n.gy));
 }
-// 頭：背中より高く出ている範囲。見つからなければ、前3分の1の上半分の重心
-function findHead({ x0, x1, y0, bw, bh, topY, d, P }, belly, bx, back) {
-  const front = d > 0 ? x1 : x0;
-  let hs = null;
-  for (let x = bx; d > 0 ? x <= x1 : x >= x0; x += d)
-    if (topY[x] < back - bh * HEAD_AT.rise) {
-      hs = x;
-      break;
+// 絵から、太さが 2r より細い部分を除いた形の、列ごとの上の端と、左右の端
+function thickPart(r) {
+  const core = erode(mask, r),
+    topY = new Int32Array(W).fill(H);
+  let x0 = W,
+    x1 = -1;
+  for (let i = 0; i < W * H; i++)
+    if (core[i]) {
+      const x = i % W,
+        y = ((i / W) | 0) - r;
+      x0 = Math.min(x0, x - r);
+      x1 = Math.max(x1, x + r);
+      for (let u = Math.max(0, x - r); u <= Math.min(W - 1, x + r); u++) if (y < topY[u]) topY[u] = y;
     }
-  if (hs !== null && Math.abs(front - hs) > bw * HEAD_AT.minWidth && Math.abs(front - hs) < bw * HEAD_AT.maxWidth) {
-    const w = Math.abs(front - hs);
+  return { topY, x0, x1 };
+}
+// 頭：背中より高く出ている範囲（角は除く）。見つからなければ、前3分の1の上半分の重心
+function findHead({ x0, x1, y0, bw, bh, topY, d, P }, belly, bx, back) {
+  // 上の端 ys から、頭の範囲 { hs: 始まり, front: 前の端, w: 幅, top: 上の端 } を調べる。見つからなければ null
+  const range = (ys, front) => {
+    let hs = bx;
+    while (hs >= x0 && hs <= x1 && ys[hs] >= back - bh * HEAD_AT.rise) hs += d;
+    const w = (front - hs) * d;
+    if (w <= bw * HEAD_AT.minWidth || w >= bw * HEAD_AT.maxWidth) return null;
+    return { hs, front, w, top: top(ys, hs, front) };
+  };
+  const top = (ys, from, to) => {
     let t = H;
-    for (let x = Math.min(hs, front); x <= Math.max(hs, front); x++) t = Math.min(t, topY[x]);
-    return { x: (hs + front) / 2, y: t + Math.min(w * 0.4, (belly - t) * 0.5), w };
-  }
+    for (let x = Math.min(from, to); x <= Math.max(from, to); x++) t = Math.min(t, ys[x] ?? H);
+    return t;
+  };
+  // 細い部分を除いた形で、頭の上の端が大きく下がるなら、その上は角とみなして、頭の大きさに数えない
+  const thick = thickPart(Math.round(bh * HEAD_AT.thin)),
+    bare = range(thick.topY, d > 0 ? thick.x1 : thick.x0),
+    tip = bare && top(topY, bare.hs, bare.front),
+    horned = !!bare && bare.top - tip > (back - tip) * HEAD_AT.horn,
+    r = horned ? bare : range(topY, d > 0 ? x1 : x0);
+  if (r)
+    return {
+      x: (r.hs + r.front) / 2,
+      y: r.top + Math.min(r.w * 0.4, (belly - r.top) * 0.5),
+      w: r.w,
+      top: r.top,
+      tip, // 角の先の高さ
+      horned,
+    };
   let sx = 0,
     sy = 0,
     n = 0;
@@ -254,7 +285,7 @@ function findHead({ x0, x1, y0, bw, bh, topY, d, P }, belly, bx, back) {
 function findNeck(head, mid) {
   const { x: hx, y: hy } = head,
     D = Math.hypot(mid.x - hx, mid.y - hy) || 1,
-    want = Math.min(head.w * NECK_AT.fromHead, D * NECK_AT.maxWay);
+    want = Math.min(head.w * (head.horned ? NECK_AT.fromHorned : NECK_AT.fromHead), D * NECK_AT.maxWay);
   let nr = want,
     nb = D * 0.6;
   // 目や口のような小さな線は、首の線とみなさない
@@ -408,6 +439,8 @@ function autoJoints() {
   const head = findHead(body, belly, bx, back);
   J.head = { x: head.x, y: head.y };
   J.neck = findNeck(head, { x: hindX * 0.45 + foreX * 0.55, y: belly - (belly - Math.max(back, body.y0)) * 0.4 });
+  // 頭を回す大きさの割合。角の先が振れる幅を、角がないときの頭の上の端とそろえる
+  J.head.calm = head.horned ? (J.neck.y - head.top) / (J.neck.y - head.tip) : 1;
   const t = findTail(body, J[HIND_NEAR].h);
   J.tail = t.tail;
   J.tip = t.tip;
