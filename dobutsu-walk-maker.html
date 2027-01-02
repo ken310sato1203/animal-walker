@@ -858,7 +858,7 @@ function makeWalker({ cfg, mk }) {
     return { x: hx + ((mid.x - hx) * nr) / D, y: hy + ((mid.y - hy) * nr) / D };
   }
   // しっぽ：後ろの端から、細い部分をたどる。swing は振ってよいかどうか
-  function findTail({ x0, x1, y0, bw, bh, d, P }) {
+  function findTail({ x0, x1, y0, bw, bh, d, P }, hip) {
     const total = mask.reduce((a, b) => a + b, 0);
     let end = null;
     for (let k = 0; k < bw && !end; k++) {
@@ -907,13 +907,13 @@ function makeWalker({ cfg, mk }) {
       tip = end,
       stub = false;
     // 線で囲まれた中だけをたどる。線に切れ目があれば、線を太らせて (g) ふさぐ
-    const s0 = nearest(16, Math.min(H, end.y + 17), i => mask[i] && !ink[i]);
+    const s0 = nearest(16, Math.min(H, end.y + 17), i => mask[i] && !outline[i]);
     for (const g of [0, 2, 4, 6, 8, 10, 12]) {
       let start = s0,
-        ok = j => mask[j] && !ink[j];
+        ok = j => mask[j] && !outline[j];
       if (g) {
         const wall = erode(
-          ink.map(v => (v ? 0 : 1)),
+          outline.map(v => (v ? 0 : 1)),
           g,
         );
         ok = j => mask[j] && wall[j];
@@ -927,6 +927,13 @@ function makeWalker({ cfg, mk }) {
       stub = f.n / (m * m) > TAIL_AT.stubArea; // 丸くて短いしっぽは振らない
       const t = farthest(f, base, -1);
       if (t.far >= 0) tip = at(t.far); // 端は「付け根から最も遠い点」に取り直す
+      // 後ろの端がしっぽの途中にあると、つけ根と先が入れかわることがある。足のつけ根から絵の中をたどって、先に着くほうがつけ根
+      if (!stub) {
+        const first = spread([(hip.y | 0) * W + (hip.x | 0)], j => mask[j])
+          .flat()
+          .find(i => i === far || i === t.far);
+        if (first === t.far) [base, tip] = [tip, base];
+      }
       break;
     }
     if (!base) {
@@ -977,7 +984,7 @@ function makeWalker({ cfg, mk }) {
     const head = findHead(body, belly, bx, back);
     J.head = { x: head.x, y: head.y };
     J.neck = findNeck(head, { x: hindX * 0.45 + foreX * 0.55, y: belly - (belly - Math.max(back, body.y0)) * 0.4 });
-    const t = findTail(body);
+    const t = findTail(body, J[HIND_NEAR].h);
     J.tail = t.tail;
     J.tip = t.tip;
     cfg.tail = t.swing;

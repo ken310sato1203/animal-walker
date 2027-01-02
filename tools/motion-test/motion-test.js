@@ -21,7 +21,7 @@ const MEASURE = fs.readFileSync(path.join(__dirname, 'measure.js'), 'utf8');
 const HOME = 'http://motion.test/';
 // WSLには日本語の文字がないことが多いので、あればWindowsのものを画像に使う
 const FONT = '/mnt/c/Windows/Fonts/BIZ-UDGothicR.ttc';
-const CHECKS = ['足の離れ', '線の切れ端', 'おなかの線のずれ'];
+const CHECKS = ['足の離れ', '線の切れ端', 'おなかの線のずれ', 'しっぽの形'];
 
 // 合格とする大きさの上限。1は、輪郭の線の太さと同じ大きさ。これを超えたら不合格
 // 犬とねこの画像を見て、気になるものと気にならないものの間に決めた
@@ -38,6 +38,7 @@ const LIMITS = {
   おなかの線が途切れた: 0.3,
   おなかの線の段: 0.5,
   足の線がおなかの線の上に出た: 0.65, // 0.75は気になり、0.54は気にならない
+  しっぽの形がくずれた: 0.5, // もとの絵から伸び縮みした割合。1.35の絵は見て分かるくずれで、犬とねこは0.31まで
 };
 
 function parseArgs(argv) {

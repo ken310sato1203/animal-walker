@@ -1,5 +1,5 @@
-// ページの中で動く。1コマ分のSVGを画素にして、3つの点を測る。
-// 長さはすべて「輪郭の線の太さ」を1とした値にするので、絵の大きさには左右されない。
+// ページの中で動く。1コマ分のSVGを画素にして、4つの点を測る。
+// 長さはすべて「輪郭の線の太さ」を1とした値にするので、絵の大きさには左右されない（しっぽの形だけは、もとの絵からの割合）。
 // 返すもの: [{ check: 見る点, what: 何が起きたか, size: 大きさ, x, y: SVGの中の位置 }]
 
 // もとの絵で、輪郭の線なしに背景と接している色（首輪など）。そこに線がないのは、途切れではない
@@ -41,6 +41,71 @@ function linesInPicture(walker, groups, partOf) {
     drawnLines.set(walker.parts, measureFrame(walker, svg, groups.map(g => g.k)));
   }
   return drawnLines.get(walker.parts);
+}
+
+// しっぽの形が、もとの絵からどれだけくずれたか。線の曲がり角がどこへ動いたかを、しっぽの太さほどの範囲ごとに調べる。
+// 返すもの: いちばんくずれた所の { size: 伸び縮みした割合（0.5なら、半分に細くなったか、1.5倍に広がった）, x, y }
+function tailChange(walker, groups, partOf) {
+  const { BODY, TAIL } = makeWalker.PART,
+    pointsOf = d => [...d.matchAll(/Q(\S+) (\S+)/g)].map(m => [+m[1], +m[2]]);
+  // 同じ曲がり角の、もとの絵での位置 (a) と、コマの中での位置 (b)
+  const pairs = k => {
+    const part = partOf(k),
+      group = groups.find(g => g.k === k);
+    if (!part || !group) return [];
+    return part.paths.flatMap(({ l }, i) => {
+      const b = pointsOf(group.paths[i].d);
+      return l.flat().map((a, n) => ({ a, b: b[n] }));
+    });
+  };
+  // もとの絵で o から r より近い曲がり角の動きに合う、伸び縮みの割合 [いちばん縮んだ向き, いちばん伸びた向き]
+  const stretch = (list, o, r) => {
+    const near = list.filter(({ a }) => Math.hypot(a[0] - o[0], a[1] - o[1]) < r);
+    if (near.length < 8) return null;
+    const mean = key => [0, 1].map(z => near.reduce((s, p) => s + p[key][z], 0) / near.length),
+      ma = mean('a'),
+      mb = mean('b'),
+      sum = (f, g) => near.reduce((s, p) => s + f(p) * g(p), 0),
+      ax = p => p.a[0] - ma[0],
+      ay = p => p.a[1] - ma[1],
+      bx = p => p.b[0] - mb[0],
+      by = p => p.b[1] - mb[1];
+    const xx = sum(ax, ax),
+      xy = sum(ax, ay),
+      yy = sum(ay, ay),
+      det = xx * yy - xy * xy;
+    // 一列に並んだ曲がり角だけでは、横向きの伸び縮みが分からない
+    if (det < ((xx + yy) / 2) ** 2 * 0.2) return null;
+    const row = f => [(sum(f, ax) * yy - sum(f, ay) * xy) / det, (sum(f, ay) * xx - sum(f, ax) * xy) / det],
+      [[p, q], [u, v]] = [row(bx), row(by)],
+      e = Math.hypot(p + v, u - q) / 2,
+      f = Math.hypot(p - v, u + q) / 2;
+    return [Math.abs(e - f), e + f];
+  };
+  const body = pairs(BODY),
+    tail = pairs(TAIL);
+  if (!tail.length) return null;
+  const all = stretch(body, body[0].a, Infinity),
+    scale = (all[0] + all[1]) / 2; // 胴体は形が変わらないので、絵とコマの大きさのちがいが分かる
+  // しっぽの太さの目安：面積を、輪郭の長さの半分で割る
+  let n = 0,
+    rim = 0;
+  const { W, lab, mask } = walker,
+    isTail = i => mask[i] && lab[i] === TAIL;
+  for (let i = W; i < lab.length - W; i++)
+    if (isTail(i)) {
+      n++;
+      if (![1, -1, W, -W].every(o => isTail(i + o))) rim++;
+    }
+  const width = (n * 2) / rim;
+  let worst = null;
+  for (const { a, b } of tail) {
+    const s = stretch(tail, a, width);
+    if (!s) continue;
+    const size = Math.max(1 - s[0] / scale, s[1] / scale - 1);
+    if (!worst || size > worst.size) worst = { size: +size.toFixed(2), x: b[0], y: b[1] };
+  }
+  return worst;
 }
 
 // still は、動かさずに置いた絵を調べるときの、パーツの並び。このときだけ、linesInPicture の結果を返す
@@ -202,6 +267,10 @@ window.measureFrame = (walker, svg, still) => {
       far = ([, v]) => v.reduce((s, n, z) => s + (n - walker.src[at + z]) ** 2, 0);
     return darks.has(shades.reduce((a, b) => (far(b) < far(a) ? b : a))[0]);
   };
+
+  /* ---- しっぽの形 ---- */
+  const tail = still ? null : tailChange(walker, groups, k => walker.parts.find(p => p.k === k));
+  if (tail) found.push({ check: 'しっぽの形', what: 'しっぽの形がくずれた', ...tail });
 
   /* ---- 足の離れ ---- */
   const pieces = islands(i => top[i] >= 0).sort((a, b) => b.length - a.length);
