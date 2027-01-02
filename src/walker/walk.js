@@ -9,6 +9,7 @@ const mix = (p, q, w) => [p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w];
 const TURN = Math.PI * 2;
 const ANKLE_BEND = 0.45; // 上げた足の足首が曲がる角度の上限（ラジアン）
 const BEND_SPREAD = 1.8; // ひざと足首の曲がりに合わせて、つなぐ幅を広げる度合い
+const FOLD_ROOM = 0.2; // ひざの内側で、つなぐ幅のうち、線の重なりを吸収できる割合
 const legLength = j => distance(j.h, j.k) + distance(j.k, j.f);
 // 太い足で、ここから下の形を保つ高さ
 const firmY = j => (j.cy ? j.cy + (j.f.y - j.cy) * 0.5 : j.k.y);
@@ -113,6 +114,9 @@ function moveLeg(k, t, g, d, size, body) {
     // 太ももからすねへつなぐ幅。大きく曲がるほど広げる（曲がった内側で、輪郭の線が折り重なって輪にならないように）
     kneeTurn = shinTurn - Math.atan2(Math.sin(thigh - thigh0), Math.cos(thigh - thigh0)),
     fold = Math.max(blend, Math.min(Math.min(l1, l2) * 0.9, (j.w || 0) * Math.abs(kneeTurn) * BEND_SPREAD)),
+    // ひざの内側の線を、骨にそって引き戻す幅と、骨からの距離あたりの重なり
+    reach = Math.min(l1, l2) * 0.9,
+    overlap = Math.tan(Math.min(Math.abs(kneeTurn), 2.4) / 2),
     // すねから足先へつなぐ幅。太い足が大きく曲がるほど広げて、曲がった内側で輪郭の線がつぶれないようにする
     ankle = Math.max(blend, Math.min(l2 * 0.9, (j.w || 0) * Math.abs(toe - shinTurn) * BEND_SPREAD));
   // 絵の点 o を中心に向き from だった骨を、点 to を中心に向き angle へ動かす
@@ -131,7 +135,16 @@ function moveLeg(k, t, g, d, size, body) {
       bone(x, y, j.h, thigh0, thigh, hip),
       smooth(0, l1 * (0.5 + 0.35 * g.firm), (x - j.h.x) * Math.cos(thigh0) + (y - j.h.y) * Math.sin(thigh0)),
     );
-    p = mix(p, bone(x, y, j.k, shin0, shin, knee), smooth(-fold, fold, (x - j.k.x) * ux + (y - j.k.y) * uy));
+    const along = (x - j.k.x) * ux + (y - j.k.y) * uy,
+      low = bone(x, y, j.k, shin0, shin, knee),
+      // 曲がった内側では、太ももとすねの線が折り目を通り越して重なるので、その分だけ両方を引き戻す（線の先がとがらないように）
+      inside = ((y - j.k.y) * ux - (x - j.k.x) * uy) * Math.sign(kneeTurn),
+      pull = clamp(inside * overlap - fold * FOLD_ROOM, 0, reach * 0.6) * (1 - smooth(0, reach, Math.abs(along)));
+    p = mix(
+      [p[0] - Math.cos(thigh) * pull, p[1] - Math.sin(thigh) * pull],
+      [low[0] + Math.cos(shin) * pull, low[1] + Math.sin(shin) * pull],
+      smooth(-fold, fold, along),
+    );
     const f = rotate(x - j.f.x, y - j.f.y, toe);
     p = mix(p, [foot[0] + f[0], foot[1] + f[1]], smooth(-ankle, 0, (x - j.f.x) * ux + (y - j.f.y) * uy));
     if (chub) p = mix(p, slideThickLeg(j, foot, body.dy, start, x, y), chub);

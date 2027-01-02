@@ -414,7 +414,7 @@ function fillNearLeg(j, k, c) {
         hidden = last - n > EDGE.bandSlack;
         if (hidden) n = last;
       }
-      if (n < EDGE.legSlack && (hidden || outline[y * W + from - s * (n + 1)]) && (y <= b.y || hidden)) {
+      if (n < EDGE.legSlack && (hidden || outline[y * W + from - s * (n + 1)]) && y <= b.y + EDGE.bandSlack) {
         edge[s] = from - s * (n + 1);
         for (; n > 0; n--) if (ov[y * W + from - s * n] === NONE) lab[y * W + from - s * n] = BODY;
       }
