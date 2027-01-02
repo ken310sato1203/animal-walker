@@ -443,6 +443,85 @@ window.measureFrame = (walker, svg, still) => {
       add('線の切れ端', '胴体の線の突起', Math.max(...s.map(i => (i / W) | 0)) - Math.min(...s.map(i => (i / W) | 0)) + 1, spot(s));
   }
 
+  // 1本の線の途中が、細くなったり切れたりした所。両側に、同じ向きに続く線の端が向かい合っていて、
+  // もとの絵では、その間にも線が描いてある所を探す。
+  // 大きさは、線の太さのうち欠けた割合（1なら、完全に切れている）。
+  // 背景と接する輪郭は「輪郭の線が途切れた」で見るので、体の中にある線だけを見る
+  const depth = distancesTo(i => top[i] < 0 || !ink[i]), // 線の中の、ふちからの深さ
+    fromBack = distancesTo(i => top[i] < 0),
+    isCore = i => depth[i] > line / 4,
+    fromCore = distancesTo(isCore),
+    ways = Array.from({ length: 12 }, (_, n) => [Math.cos((n * Math.PI) / 12), Math.sin((n * Math.PI) / 12)]),
+    along = (i, [u, v], n) => i + Math.round(v * n) * W + Math.round(u * n);
+  // i から way の向きへ進んで、線に届くまでの距離。線がその先へ続き、幅が1本分のときだけ返す
+  const lineEnd = (i, way, sign) => {
+    const across = [-way[1], way[0]];
+    for (let n = 1; n <= line * 1.3; n++) {
+      if (!isCore(along(i, way, sign * n))) continue;
+      const on = along(i, way, sign * (n + line / 2));
+      if (!isCore(on)) return 0;
+      let wide = 1;
+      for (const t of [-1, 1]) for (let m = 1; m <= line && isCore(along(on, across, t * m)); m++) wide++;
+      return wide <= line ? n : 0;
+    }
+    return 0;
+  };
+  // コマの画素 i に当たる所に、もとの絵でも way の向きの線が描いてあるか（両わきより暗いか）。位置は、いちばん近い曲がり角から求める
+  const marks = still ? [] : groups.flatMap(g => cornerPairs(walker.parts.find(p => p.k === g.k) || walker.parts.find(p => p.k === g.k - 1), g).map(p => ({ ...p, k: g.k }))),
+    shade = (x, y) => {
+      const at = (Math.round(y) * walker.W + Math.round(x)) * 4;
+      return walker.src[at] * 0.3 + walker.src[at + 1] * 0.59 + walker.src[at + 2] * 0.11;
+    };
+  const wasLine = (i, way) => {
+    const [x, y] = [((i % W) - 2) / ZOOM, (((i / W) | 0) - 2) / ZOOM];
+    let best = Infinity,
+      mark;
+    for (const m of marks) {
+      const d = m.k === top[i] ? Math.hypot(m.b[0] - x, m.b[1] - y) : Infinity;
+      if (d < best) [best, mark] = [d, m];
+    }
+    if (!mark) return false;
+    const u = mark.a[0] + ((x - mark.b[0]) / scale) * facing,
+      v = mark.a[1] + (y - mark.b[1]) / scale,
+      side = (line * 1.2) / ZOOM / scale,
+      here = shade(u, v);
+    return [-1, 1].every(t => shade(u - way[1] * t * side * facing, v + way[0] * t * side) - here > 40);
+  };
+  // 絵とコマの大きさのちがいと、左右の向き（左向きの絵は、右向きにして歩かせるので -1）。胴体は形が変わらないので、両端の曲がり角から分かる
+  const onBody = marks.filter(m => m.k === BODY).sort((p, q) => p.a[0] - q.a[0]),
+    ratio = still ? 1 : (onBody.at(-1).b[0] - onBody[0].b[0]) / (onBody.at(-1).a[0] - onBody[0].a[0]),
+    scale = Math.abs(ratio),
+    facing = Math.sign(ratio);
+  // 2つの端が、i の近くで、細くならずにつながっているか（曲がり角や、線が集まる所）
+  const isJoined = (i, a, b) => {
+    const r = line * 2.5,
+      near = j => Math.hypot((j % W) - (i % W), ((j / W) | 0) - ((i / W) | 0)) < r,
+      seen = new Set([a]);
+    for (const j of seen) {
+      if (j === b) return true;
+      for (const o of [1, -1, W, -W]) if (isCore(j + o) && near(j + o)) seen.add(j + o);
+    }
+    return false;
+  };
+  const cuts = new Map();
+  if (!still)
+    for (let y = Math.ceil(line * 2); y < H - line * 2; y++)
+      for (let x = Math.ceil(line * 2); x < W - line * 2; x++) {
+        const i = y * W + x;
+        if (fromBack[i] <= line || isCore(i) || fromCore[i] > line * 1.3) continue;
+        for (const way of ways) {
+          const a = lineEnd(i, way, -1),
+            b = a && lineEnd(i, way, 1);
+          if (!b || isJoined(i, along(i, way, -a), along(i, way, b))) continue;
+          // 2つの端の間の、どこにも線が描いてあったか
+          if (!Array.from({ length: a + b - 1 }, (_, n) => n + 1 - a).every(n => wasLine(along(i, way, n), way))) continue;
+          let most = 0;
+          for (let m = -line / 2; m <= line / 2; m++) most = Math.max(most, depth[along(i, [-way[1], way[0]], m)]);
+          cuts.set(i, Math.max(cuts.get(i) || 0, line - most * 2));
+        }
+      }
+  for (const s of islands(i => cuts.has(i))) add('線の切れ端', '線の途中が切れた', Math.max(...s.map(i => cuts.get(i))), spot(s));
+
   // 胴体に残った線が、手前の足の地の色に切られている所。足の枠線とずれると、ここができる。
   // 大きさは、胴体の線と足の地の色が、足の線をはさまずに接している長さ
   // 背景や奥の足と接する輪郭が細くなった所は「輪郭の線が途切れた」で見るので、そこから線の太さより離れた所だけを見る

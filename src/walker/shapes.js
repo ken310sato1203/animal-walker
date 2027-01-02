@@ -85,6 +85,13 @@ function paintBehindThighs() {
           if (n < 0 ? seen(at) : hidden(at) && hidden(at - SHAPE.fringe * W)) q[at] = colorAt[from];
         }
       }
+  // 太ももの線は、上が胴体、下が足に分かれる。分かれ目で線が細くならないように、胴体の線を足の裏へ少しのばす
+  let ends = [];
+  for (let i = W; i < W * (H - 1); i++) if (lab[i] === BODY && !under[i] && ink[i] && q[i] === dark) ends.push(i);
+  for (let t = 0; t < SHAPE.lineOverlap; t++) {
+    ends = [...new Set(ends.flatMap(i => [i + W - 1, i + W, i + W + 1]))].filter(i => hidden(i) && ink[i] && colorAt[i] === dark);
+    for (const i of ends) q[i] = dark;
+  }
   // 奥の足に接する線のふちに残った、足の色のにじみを、線の色にそろえる
   for (let i = W * 4; i < W * (H - 3); i++)
     if (lab[i] === BODY && !under[i] && [1, 2, 3].some(n => isFar(lab[i + n * W])) && [1, 2, 3, 4].some(n => colorAt[i - n * W] === dark))

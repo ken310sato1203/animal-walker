@@ -1,4 +1,34 @@
 /* ---- 減色 ---- */
+// クレヨンなどの線がかすれた所は、線の色とまわりの色が混ざって、別の薄い色になる。線の色 line にそろえて、線が切れて見えないようにする
+function joinFaded(line) {
+  const from = palette[line],
+    gap = (a, b) => a.map((v, z) => v - b[z]),
+    dot = (a, b) => a.reduce((n, v, z) => n + v * b[z], 0);
+  // 線の色に、ほかの色を混ぜた色か
+  const mixed = palette.map((c, i) => {
+    const v = gap(c, from);
+    return palette.some((other, j) => {
+      if (i === line || j === i || j === line) return false;
+      const u = gap(other, from),
+        t = dot(u, v) / dot(u, u);
+      return t > 0 && t < COLOR.fadeMix && Math.hypot(...v.map((x, z) => x - t * u[z])) < COLOR.fadeOff;
+    });
+  });
+  const light = i => brightness(src[i * 4], src[i * 4 + 1], src[i * 4 + 2]),
+    onLine = i => ink[i] && colorAt[i] === line,
+    faded = [];
+  eachIsland(
+    j => ink[j] && mixed[colorAt[j]],
+    c => {
+      const l = c.map(light).sort((a, b) => a - b);
+      if (median(l) - l[0] < COLOR.fadeVary) return;
+      // 線の途中にある小さな切れ目か、線の色に近い暗さが残っている線
+      const between = c.length <= COLOR.fadeGap && c.some(i => around(i).some(j => j >= 0 && onLine(j)));
+      if (between || l[0] - brightness(...from) < COLOR.lineDiff) faded.push(...c);
+    },
+  );
+  for (const i of faded) colorAt[i] = line;
+}
 function quantize() {
   const N = W * H,
     K = cfg.cols,
@@ -110,6 +140,7 @@ function quantize() {
         brightness(...p) < brightness(...palette[m]),
     );
     for (let i = 0; i < N; i++) if (ink[i] && near[colorAt[i]]) colorAt[i] = m;
+    joinFaded(m);
   }
   // 小さな色の島をまわりの色に混ぜる
   eachIsland(
