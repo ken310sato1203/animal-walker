@@ -445,7 +445,7 @@ window.measureFrame = (walker, svg, still) => {
 
   // 1本の線の途中が、細くなったり切れたりした所。両側に、同じ向きに続く線の端が向かい合っていて、
   // もとの絵では、その間にも線が描いてある所を探す。
-  // 大きさは、線の太さのうち欠けた割合（1なら、完全に切れている）。
+  // 大きさは、線の太さのうち欠けた割合（1なら、完全に切れている）。もとの絵で細く描いてある所は、その太さから欠けた分だけを数える。
   // 背景と接する輪郭は「輪郭の線が途切れた」で見るので、体の中にある線だけを見る
   const depth = distancesTo(i => top[i] < 0 || !ink[i]), // 線の中の、ふちからの深さ
     fromBack = distancesTo(i => top[i] < 0),
@@ -469,10 +469,19 @@ window.measureFrame = (walker, svg, still) => {
   // コマの画素 i に当たる所に、もとの絵でも way の向きの線が描いてあるか（両わきより暗いか）。位置は、いちばん近い曲がり角から求める
   const marks = still ? [] : groups.flatMap(g => cornerPairs(walker.parts.find(p => p.k === g.k) || walker.parts.find(p => p.k === g.k - 1), g).map(p => ({ ...p, k: g.k }))),
     shade = (x, y) => {
-      const at = (Math.round(y) * walker.W + Math.round(x)) * 4;
-      return walker.src[at] * 0.3 + walker.src[at + 1] * 0.59 + walker.src[at + 2] * 0.11;
+      // 細い線の太さも測れるように、まわりの4つの画素から、間の明るさを求める
+      const [u, v] = [Math.floor(x), Math.floor(y)],
+        at = (a, b) => {
+          const i = (v + b) * walker.W + u + a;
+          // 背景は、透明な絵でも、線より明るいとみなす
+          return walker.mask[i] ? [0.3, 0.59, 0.11].reduce((n, t, z) => n + walker.src[i * 4 + z] * t, 0) : 255;
+        },
+        mix = b => at(0, b) * (u + 1 - x) + at(1, b) * (x - u);
+      return mix(0) * (v + 1 - y) + mix(1) * (y - v);
     };
-  const wasLine = (i, way) => {
+  // 描いてあれば、もとの絵での太さを返す。描いてなければ 0。
+  // 背景と接する輪郭は、体の中の線ではないので、outer を指定したときだけ測る
+  const wasLine = (i, way, outer = false) => {
     const [x, y] = [((i % W) - 2) / ZOOM, (((i / W) | 0) - 2) / ZOOM];
     let best = Infinity,
       mark;
@@ -480,12 +489,23 @@ window.measureFrame = (walker, svg, still) => {
       const d = m.k === top[i] ? Math.hypot(m.b[0] - x, m.b[1] - y) : Infinity;
       if (d < best) [best, mark] = [d, m];
     }
-    if (!mark) return false;
+    if (!mark) return 0;
     const u = mark.a[0] + ((x - mark.b[0]) / scale) * facing,
       v = mark.a[1] + (y - mark.b[1]) / scale,
       side = (line * 1.2) / ZOOM / scale,
-      here = shade(u, v);
-    return [-1, 1].every(t => shade(u - way[1] * t * side * facing, v + way[0] * t * side) - here > 40);
+      place = t => [u - way[1] * t * side * facing, v + way[0] * t * side],
+      across = t => shade(...place(t)),
+      inBody = t => walker.mask[Math.round(place(t)[1]) * walker.W + Math.round(place(t)[0])],
+      here = across(0),
+      beside = Math.min(across(-1), across(1));
+    if (beside - here <= 40 || (!outer && !(inBody(-1) && inBody(1)))) return 0;
+    // 両わきと、線のいちばん暗い所との、中間より暗い所の幅。かすれて薄い線も、幅があれば太いとみなす
+    const steps = Array.from({ length: 41 }, (_, n) => across(n / 20 - 1)),
+      limit = (beside + Math.min(...steps.slice(10, 31))) / 2;
+    let most = 0,
+      run = 0;
+    for (const v of steps) most = Math.max(most, (run = v < limit ? run + 1 : 0));
+    return (most / 20) * side;
   };
   // 絵とコマの大きさのちがいと、左右の向き（左向きの絵は、右向きにして歩かせるので -1）。胴体は形が変わらないので、両端の曲がり角から分かる
   const onBody = marks.filter(m => m.k === BODY).sort((p, q) => p.a[0] - q.a[0]),
@@ -503,6 +523,8 @@ window.measureFrame = (walker, svg, still) => {
     }
     return false;
   };
+  // もとの絵での、ふつうの線の太さ。おなかの線で測る
+  const usual = still ? 0 : middle([...bottom].map(([x, y]) => wasLine(Math.round(y - line / 2) * W + x, [1, 0], true)).filter(Boolean));
   const cuts = new Map();
   if (!still)
     for (let y = Math.ceil(line * 2); y < H - line * 2; y++)
@@ -514,10 +536,11 @@ window.measureFrame = (walker, svg, still) => {
             b = a && lineEnd(i, way, 1);
           if (!b || isJoined(i, along(i, way, -a), along(i, way, b))) continue;
           // 2つの端の間の、どこにも線が描いてあったか
-          if (!Array.from({ length: a + b - 1 }, (_, n) => n + 1 - a).every(n => wasLine(along(i, way, n), way))) continue;
+          const drawn = Math.min(...Array.from({ length: a + b - 1 }, (_, n) => wasLine(along(i, way, n + 1 - a), way)));
+          if (!drawn) continue;
           let most = 0;
           for (let m = -line / 2; m <= line / 2; m++) most = Math.max(most, depth[along(i, [-way[1], way[0]], m)]);
-          cuts.set(i, Math.max(cuts.get(i) || 0, line - most * 2));
+          cuts.set(i, Math.max(cuts.get(i) || 0, line * Math.min(1, usual ? drawn / usual : 1) - most * 2));
         }
       }
   for (const s of islands(i => cuts.has(i))) add('線の切れ端', '線の途中が切れた', Math.max(...s.map(i => cuts.get(i))), spot(s));
