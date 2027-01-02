@@ -278,6 +278,7 @@ function makeWalker({ cfg, mk }) {
     fringe: 5, // 輪郭の線のすぐ外で、色がにじんでいる幅（画素の数）
     behindLine: 14, // 足の輪郭の線の後ろに、外側の色を続けて塗る幅（画素の数）
     scrap: 40, // これより小さな切れ端は描かない（画素の数）
+    spur: 9, // 胴体の下の端で、これよりせまい出っぱりを削る（画素の数）
     minFill: 3, // 1つの色がこれ以下なら描かない（画素の数）
     farWidth: 0.9, // 奥の足の太さの目安（手前の足に対して）
     outline: 5, // 補った所に付ける輪郭の太さ（画素の数。これより1つ細い）
@@ -1920,6 +1921,56 @@ function makeWalker({ cfg, mk }) {
       }
     return q;
   }
+  // 奥の足の上で、胴体の下の端がせまい幅だけ下へ突き出ていれば、両側の高さにそろえて削る（後ろには奥の足がある）
+  function trimBodySpurs(m) {
+    for (const ext of Object.values(farTop)) {
+      const from = Math.max(1, ext.ax(ext.yr) - ext.lo),
+        to = Math.min(W - 2, ext.ax(ext.yr) + ext.hi),
+        bottom = [];
+      for (let x = from; x <= to; x++) {
+        let y = Math.min(H - 1, ext.cut(x) + EDGE.maxLine);
+        while (y > 0 && !m[y * W + x]) y--;
+        bottom.push(y);
+      }
+      const n = SHAPE.spur;
+      for (let x = from + n; x <= to - n; x++) {
+        // x を含む、幅 n のどの範囲でも下まで届いていない分が、突き出た所
+        let keepTo = 0;
+        for (let a = x - from - n + 1; a <= x - from; a++) keepTo = Math.max(keepTo, Math.min(...bottom.slice(a, a + n)));
+        if (bottom[x - from] - keepTo > EDGE.maxLine) continue;
+        for (let y = bottom[x - from]; y > keepTo && ov[y * W + x] === NONE; y--) m[y * W + x] = 0;
+      }
+    }
+  }
+  // 手前の足の線のふちが、奥の足 k の側に細く残っていれば消す（奥の足の線に付いて、突起に見えないように）。
+  // つけ根を描き足す高さでは形から外して描き直し、それより下では地の色で塗る
+  function hideLineRim({ k, m, q }, ext) {
+    const isLine = i => lab[i] === k && outline[i],
+      block = [0, 1, 2].flatMap(a => [0, 1, 2].map(b => a * W + b)),
+      thick = new Uint8Array(W * H), // ふつうの太さの線の中
+      R = SHAPE.fringe;
+    for (let i = 0; i < W * (H - 2) - 2; i++) if (block.every(o => isLine(i + o))) for (const o of block) thick[i + o] = 1;
+    // いちばん近い、奥の足の地の色
+    const ground = i => {
+      let best = Infinity,
+        color = q[i];
+      for (let a = -R; a <= R; a++)
+        for (let b = -R; b <= R; b++) {
+          const j = i + a * W + b;
+          if (lab[j] === k && !ink[j] && Math.hypot(a, b) < best) [best, color] = [Math.hypot(a, b), colorAt[j]];
+        }
+      return color;
+    };
+    eachIsland(
+      i => isLine(i) && !thick[i],
+      c => {
+        if (c.some(i => around(i).some(j => j >= 0 && lab[j] === nearOf(k)))) for (const i of c)
+          if (ov[i] !== NONE) continue;
+          else if (i < ext.yr * W) m[i] = 0;
+          else q[i] = ground(i);
+      },
+    );
+  }
   // パーツ k に分けた画素。1つもなければ null
   function pixelsOf(k) {
     const m = new Uint8Array(W * H);
@@ -1986,6 +2037,15 @@ function makeWalker({ cfg, mk }) {
       last = row.length - 1 - [...row].reverse().findIndex(v => v >= 0);
     if (first >= 0) for (let i = first + 1; i < last; i++) if (row[i] < 0) row[i] = row[i - 1];
     if (first < 0) return;
+    // 断面の途中にある、端の輪郭より細い線は、となりの足の線のふちなので、地の色にする（縦の線になって残らないように）
+    let edge = first;
+    while (edge < last && row[edge] === dark) edge++;
+    for (let o = edge, n; o < last; o += n) {
+      n = 1;
+      if (row[o] !== dark) continue;
+      while (o + n <= last && row[o + n] === dark) n++;
+      if (o + n <= last && n < edge - first) row.fill(row[o - 1], o, o + n);
+    }
     const at = (y, o) => ext.ax(y) + o - ext.lo,
       left = outlineShift(k, ext, -1, y => at(y, first)),
       right = outlineShift(k, ext, 1, y => at(y, last)),
@@ -2214,9 +2274,11 @@ function makeWalker({ cfg, mk }) {
       if (!m) continue;
       const ext = farTop[k], // 胴体の裏から出ている足だけにある
         shape = { k, m, q: k === BODY ? bodyColors : ext ? colorAt.slice() : colorAt };
+      if (k === BODY) trimBodySpurs(m);
       // 胴体は、頭との境目の線も描く
       if (k === BODY) for (let t = 0; t < 6; t++) widen(m, i => ink[i] && lab[i] === HEAD);
       if (ext) {
+        if (isFar(k)) hideLineRim(shape, ext);
         extendThigh(shape, ext);
         completeHiddenLeg(shape, ext);
       }
