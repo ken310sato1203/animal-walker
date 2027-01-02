@@ -411,10 +411,10 @@ function fillNearLeg(j, k, c) {
       const b = c.band(from);
       if (y > b.y - b.t - EDGE.bandSlack && y <= b.y + EDGE.bandSlack && edge[s] !== undefined) {
         const last = clamp((from - s - edge[s]) * s, 0, EDGE.legSlack - 1);
-        hidden = n < last - 1;
+        hidden = last - n > EDGE.bandSlack;
         if (hidden) n = last;
       }
-      if (n < EDGE.legSlack && (hidden || outline[y * W + from - s * (n + 1)]) && y <= b.y + EDGE.bandSlack) {
+      if (n < EDGE.legSlack && (hidden || outline[y * W + from - s * (n + 1)]) && (y <= b.y || hidden)) {
         edge[s] = from - s * (n + 1);
         for (; n > 0; n--) if (ov[y * W + from - s * n] === NONE) lab[y * W + from - s * n] = BODY;
       }

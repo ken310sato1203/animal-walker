@@ -105,16 +105,27 @@ function paintBehindThighs() {
 }
 // 奥の足の上で、胴体の下の端がせまい幅だけ下へ突き出ていれば、両側の高さにそろえて削る（後ろには奥の足がある）
 function trimBodySpurs(m) {
-  for (const ext of Object.values(farTop)) {
-    const from = Math.max(1, ext.ax(ext.yr) - ext.lo),
-      to = Math.min(W - 2, ext.ax(ext.yr) + ext.hi),
+  const n = SHAPE.spur;
+  for (const [k, ext] of Object.entries(farTop)) {
+    // 足の輪郭の線は、おなかの線に付く所で足の幅の外まで広がることがあるので、そこまで見る
+    let lo = ext.ax(ext.yr) - ext.lo,
+      hi = ext.ax(ext.yr) + ext.hi;
+    for (let x = Math.max(0, lo - EDGE.maxLine); x <= Math.min(W - 1, hi + EDGE.maxLine); x++)
+      for (let y = ext.y0; y <= ext.yr; y++)
+        if (lab[y * W + x] === +k) {
+          lo = Math.min(lo, x - n * 2);
+          hi = Math.max(hi, x + n * 2);
+        }
+    const from = Math.max(1, lo),
+      to = Math.min(W - 2, hi),
       bottom = [];
+    let low = 0; // 足のつけ根のさかいの、いちばん低い所
+    for (let x = from; x <= to; x++) low = Math.max(low, ext.cut(x));
     for (let x = from; x <= to; x++) {
-      let y = Math.min(H - 1, ext.cut(x) + EDGE.maxLine);
+      let y = Math.min(H - 1, low + EDGE.maxLine);
       while (y > 0 && !m[y * W + x]) y--;
       bottom.push(y);
     }
-    const n = SHAPE.spur;
     for (let x = from + n; x <= to - n; x++) {
       // x を含む、幅 n のどの範囲でも下まで届いていない分が、突き出た所
       let keepTo = 0;
