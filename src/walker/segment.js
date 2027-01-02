@@ -141,6 +141,17 @@ function setBellyBand(c, k, j, lh) {
     return { y: Math.round(a.y + (b.y - a.y) * f), t: Math.max(2, Math.round(a.t + (b.t - a.t) * f)) };
   };
 }
+// となりの列で下端が y だった細い線の、列 x での下端。なめらかに続いていなければ null
+function nextLine(x, y) {
+  for (const d of [0, 1, -1, 2, -2]) {
+    const v = y + d;
+    if (!outline[v * W + x] || outline[(v + 1) * W + x]) continue;
+    let t = v;
+    while (t > 0 && outline[t * W + x]) t--;
+    return v - t <= EDGE.maxLine ? v : null;
+  }
+  return null;
+}
 // 奥の足は、上を横切る線（おなかや胸の線）より下だけ。線そのものは胴体のもの。境目の高さが c.cut
 function setFarCut(c, k, j, lh) {
   const { cy } = c,
@@ -190,11 +201,25 @@ function setFarCut(c, k, j, lh) {
     last = f.length - 1 - [...f].reverse().findIndex(v => v >= 0),
     left = beyond(first, 1),
     right = beyond(last, -1);
-  c.cut = x => {
-    if (!found) return cy;
+  const ends = x => {
     const i = x - a;
-    return (i < first ? left(first - i) : i > last ? right(i - last) : near(i)) + 1;
+    return i < first ? left(first - i) : i > last ? right(i - last) : near(i);
   };
+  // 足がつけ根より下で細くなる絵では、足の輪郭に当たって、上の線を見失う。見えている端の列から線の下端を1列ずつたどり、
+  // 傾きのまま延ばした高さより下にあれば、そちらを使う（線の下半分を足に入れないように）
+  const seenLine = new Map();
+  if (found)
+    for (const [i, s] of [
+      [first, -1],
+      [last, 1],
+    ])
+      for (let x = a + i + s, y = f[i]; x > 0 && x < W - 1; x += s) {
+        y = nextLine(x, y);
+        if (y === null) break;
+        if (y > ends(x)) seenLine.set(x, y);
+      }
+  c.seenLine = x => seenLine.get(x);
+  c.cut = x => (found ? (seenLine.get(x) ?? ends(x)) + 1 : cy);
   for (const x of bare) seams.push([x, c.cut(x) - 1]);
   // 足の断面を、そのままつけ根まで延ばすための情報（胴体の裏に隠れる太もも）
   let yr = 0;
@@ -381,10 +406,15 @@ function fillNearLeg(j, k, c) {
       // 輪郭の線の外側まで足に入っていれば、胴体に戻す（足と一緒に動いて、おなかの線を隠さないように）
       let n = 0;
       while (n < EDGE.legSlack && lab[y * W + from - s * (n + 1)] === k && !outline[y * W + from - s * (n + 1)]) n++;
+      let hidden = false;
       // おなかの線と重なる高さでは、足の線の外側の端が見えないので、すぐ上の端に合わせる
       const b = c.band(from);
-      if (y > b.y - b.t && y <= b.y && n === 0 && outline[y * W + from] && edge[s] !== undefined) n = clamp((from - s - edge[s]) * s, 0, EDGE.legSlack - 1);
-      if (n < EDGE.legSlack && outline[y * W + from - s * (n + 1)] && y <= b.y) {
+      if (y > b.y - b.t - EDGE.bandSlack && y <= b.y + EDGE.bandSlack && edge[s] !== undefined) {
+        const last = clamp((from - s - edge[s]) * s, 0, EDGE.legSlack - 1);
+        hidden = n < last - 1;
+        if (hidden) n = last;
+      }
+      if (n < EDGE.legSlack && (hidden || outline[y * W + from - s * (n + 1)]) && y <= b.y + EDGE.bandSlack) {
         edge[s] = from - s * (n + 1);
         for (; n > 0; n--) if (ov[y * W + from - s * n] === NONE) lab[y * W + from - s * n] = BODY;
       }
@@ -472,7 +502,7 @@ function trimFarRoot(j, k, c) {
     v = [];
   for (let x = a; x <= b; x++) {
     const l = lineAt(x, c.cy, lh * 1.2);
-    v.push(l ? l.y : null);
+    v.push(c.seenLine(x) ?? (l ? l.y : null));
   }
   for (let x = a + 8; x <= b - 8; x++) {
     if (x < 0 || x >= W) continue;

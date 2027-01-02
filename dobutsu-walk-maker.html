@@ -250,6 +250,7 @@ function makeWalker({ cfg, mk }) {
     thighHold: 0.6, // 太ももの端を胴体に留める強さ（1で完全に留める。強すぎると線が折れる）
     thighOver: 8, // 太ももの線の上を、おなかの線よりこれだけ上まで足に入れる（画素の数）
     legLine: 4, // 足の幅の外にある、輪郭の線の幅（画素の数）
+    bandSlack: 2, // おなかの線が、測った高さと太さから上下にずれてよい幅（画素の数）
     legSlack: 8, // 測った足の幅が、輪郭の線より外へはみ出してよい幅（画素の数）
     lineEnd: 0.25, // 足の線が、つけ根よりこれだけ上までに終わっていれば、足のものとみなす（足の長さに対して）
     slopeSpan: 8, // 端の傾きを測る幅（画素の数）
@@ -1144,6 +1145,17 @@ function makeWalker({ cfg, mk }) {
       return { y: Math.round(a.y + (b.y - a.y) * f), t: Math.max(2, Math.round(a.t + (b.t - a.t) * f)) };
     };
   }
+  // となりの列で下端が y だった細い線の、列 x での下端。なめらかに続いていなければ null
+  function nextLine(x, y) {
+    for (const d of [0, 1, -1, 2, -2]) {
+      const v = y + d;
+      if (!outline[v * W + x] || outline[(v + 1) * W + x]) continue;
+      let t = v;
+      while (t > 0 && outline[t * W + x]) t--;
+      return v - t <= EDGE.maxLine ? v : null;
+    }
+    return null;
+  }
   // 奥の足は、上を横切る線（おなかや胸の線）より下だけ。線そのものは胴体のもの。境目の高さが c.cut
   function setFarCut(c, k, j, lh) {
     const { cy } = c,
@@ -1193,11 +1205,25 @@ function makeWalker({ cfg, mk }) {
       last = f.length - 1 - [...f].reverse().findIndex(v => v >= 0),
       left = beyond(first, 1),
       right = beyond(last, -1);
-    c.cut = x => {
-      if (!found) return cy;
+    const ends = x => {
       const i = x - a;
-      return (i < first ? left(first - i) : i > last ? right(i - last) : near(i)) + 1;
+      return i < first ? left(first - i) : i > last ? right(i - last) : near(i);
     };
+    // 足がつけ根より下で細くなる絵では、足の輪郭に当たって、上の線を見失う。見えている端の列から線の下端を1列ずつたどり、
+    // 傾きのまま延ばした高さより下にあれば、そちらを使う（線の下半分を足に入れないように）
+    const seenLine = new Map();
+    if (found)
+      for (const [i, s] of [
+        [first, -1],
+        [last, 1],
+      ])
+        for (let x = a + i + s, y = f[i]; x > 0 && x < W - 1; x += s) {
+          y = nextLine(x, y);
+          if (y === null) break;
+          if (y > ends(x)) seenLine.set(x, y);
+        }
+    c.seenLine = x => seenLine.get(x);
+    c.cut = x => (found ? (seenLine.get(x) ?? ends(x)) + 1 : cy);
     for (const x of bare) seams.push([x, c.cut(x) - 1]);
     // 足の断面を、そのままつけ根まで延ばすための情報（胴体の裏に隠れる太もも）
     let yr = 0;
@@ -1384,10 +1410,15 @@ function makeWalker({ cfg, mk }) {
         // 輪郭の線の外側まで足に入っていれば、胴体に戻す（足と一緒に動いて、おなかの線を隠さないように）
         let n = 0;
         while (n < EDGE.legSlack && lab[y * W + from - s * (n + 1)] === k && !outline[y * W + from - s * (n + 1)]) n++;
+        let hidden = false;
         // おなかの線と重なる高さでは、足の線の外側の端が見えないので、すぐ上の端に合わせる
         const b = c.band(from);
-        if (y > b.y - b.t && y <= b.y && n === 0 && outline[y * W + from] && edge[s] !== undefined) n = clamp((from - s - edge[s]) * s, 0, EDGE.legSlack - 1);
-        if (n < EDGE.legSlack && outline[y * W + from - s * (n + 1)] && y <= b.y) {
+        if (y > b.y - b.t - EDGE.bandSlack && y <= b.y + EDGE.bandSlack && edge[s] !== undefined) {
+          const last = clamp((from - s - edge[s]) * s, 0, EDGE.legSlack - 1);
+          hidden = n < last - 1;
+          if (hidden) n = last;
+        }
+        if (n < EDGE.legSlack && (hidden || outline[y * W + from - s * (n + 1)]) && y <= b.y + EDGE.bandSlack) {
           edge[s] = from - s * (n + 1);
           for (; n > 0; n--) if (ov[y * W + from - s * n] === NONE) lab[y * W + from - s * n] = BODY;
         }
@@ -1475,7 +1506,7 @@ function makeWalker({ cfg, mk }) {
       v = [];
     for (let x = a; x <= b; x++) {
       const l = lineAt(x, c.cy, lh * 1.2);
-      v.push(l ? l.y : null);
+      v.push(c.seenLine(x) ?? (l ? l.y : null));
     }
     for (let x = a + 8; x <= b - 8; x++) {
       if (x < 0 || x >= W) continue;
@@ -2372,6 +2403,7 @@ function makeWalker({ cfg, mk }) {
   const mix = (p, q, w) => [p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w];
   const TURN = Math.PI * 2;
   const ANKLE_BEND = 0.45; // 上げた足の足首が曲がる角度の上限（ラジアン）
+  const BEND_SPREAD = 1.8; // ひざと足首の曲がりに合わせて、つなぐ幅を広げる度合い
   const legLength = j => distance(j.h, j.k) + distance(j.k, j.f);
   // 太い足で、ここから下の形を保つ高さ
   const firmY = j => (j.cy ? j.cy + (j.f.y - j.cy) * 0.5 : j.k.y);
@@ -2473,8 +2505,11 @@ function makeWalker({ cfg, mk }) {
       // 足先の向き。上げている間は、すねとの角度が開きすぎないように、すねに付いていかせる
       swing = d * 0.35 * step.s,
       toe = swing + (shinTurn + clamp(swing - shinTurn, -ANKLE_BEND, ANKLE_BEND) - swing) * step.s,
+      // 太ももからすねへつなぐ幅。大きく曲がるほど広げる（曲がった内側で、輪郭の線が折り重なって輪にならないように）
+      kneeTurn = shinTurn - Math.atan2(Math.sin(thigh - thigh0), Math.cos(thigh - thigh0)),
+      fold = Math.max(blend, Math.min(Math.min(l1, l2) * 0.9, (j.w || 0) * Math.abs(kneeTurn) * BEND_SPREAD)),
       // すねから足先へつなぐ幅。太い足が大きく曲がるほど広げて、曲がった内側で輪郭の線がつぶれないようにする
-      ankle = Math.max(blend, Math.min(l2 * 0.9, (j.w || 0) * Math.abs(toe - shinTurn) * 1.8));
+      ankle = Math.max(blend, Math.min(l2 * 0.9, (j.w || 0) * Math.abs(toe - shinTurn) * BEND_SPREAD));
     // 絵の点 o を中心に向き from だった骨を、点 to を中心に向き angle へ動かす
     const bone = (x, y, o, from, angle, to) => {
       const v = rotate(x - o.x, y - o.y, -from),
@@ -2491,7 +2526,7 @@ function makeWalker({ cfg, mk }) {
         bone(x, y, j.h, thigh0, thigh, hip),
         smooth(0, l1 * (0.5 + 0.35 * g.firm), (x - j.h.x) * Math.cos(thigh0) + (y - j.h.y) * Math.sin(thigh0)),
       );
-      p = mix(p, bone(x, y, j.k, shin0, shin, knee), smooth(-blend, blend, (x - j.k.x) * ux + (y - j.k.y) * uy));
+      p = mix(p, bone(x, y, j.k, shin0, shin, knee), smooth(-fold, fold, (x - j.k.x) * ux + (y - j.k.y) * uy));
       const f = rotate(x - j.f.x, y - j.f.y, toe);
       p = mix(p, [foot[0] + f[0], foot[1] + f[1]], smooth(-ankle, 0, (x - j.f.x) * ux + (y - j.f.y) * uy));
       if (chub) p = mix(p, slideThickLeg(j, foot, body.dy, start, x, y), chub);
