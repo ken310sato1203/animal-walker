@@ -10,6 +10,8 @@ const TURN = Math.PI * 2;
 const ANKLE_BEND = 0.45; // 上げた足の足首が曲がる角度の上限（ラジアン）
 const BEND_SPREAD = 1.8; // ひざと足首の曲がりに合わせて、つなぐ幅を広げる度合い
 const FOLD_ROOM = 0.2; // ひざの内側で、つなぐ幅のうち、線の重なりを吸収できる割合
+const LINE_KEEP = 0.9; // 足の輪郭の線が、もとの太さのこの倍より細くなったら、太さを戻す
+const OUTER_LOOK = 8; // 足の外側の線の外にも体があるかを見る所の、おなかの線と足の端からの距離（画素の数）
 const legLength = j => distance(j.h, j.k) + distance(j.k, j.f);
 // 太い足で、ここから下の形を保つ高さ
 const firmY = j => (j.cy ? j.cy + (j.f.y - j.cy) * 0.5 : j.k.y);
@@ -90,6 +92,65 @@ function slideThickLeg(j, foot, dy, start, x, y) {
     start[1] + (y + foot[1] - j.f.y - start[1]) * e,
   ];
 }
+// 足の点を動かす関数 move が、足の輪郭の線を細くつぶす所で、もとの太さに戻す。rim は legRim の結果、low はこれより下を直さない高さ
+function keepLine(move, { left, right, leftFrom, rightFrom, line }, low) {
+  if (!line) return move;
+  const SPAN = 4, // 輪郭の向きを調べる幅（画素の数）
+    STEP = 2, // 輪郭の動きを計算する高さの間隔。間の高さは、上下の結果をまぜる
+    sides = [
+      { e: left, s: 1, from: leftFrom, rows: [], ends: [] },
+      { e: right, s: -1, from: rightFrom, rows: [], ends: [] },
+    ];
+  const unit = (u, v) => {
+    const l = Math.hypot(u, v) || 1;
+    return [u / l, v / l];
+  };
+  // 輪郭の、高さ y（整数）の点を動かした位置
+  const end = ({ e, ends }, y) => (ends[y] ??= move(e[y], y));
+  // 高さ y（整数）での輪郭の動き。返すもの: [動かした位置 x, y, もとの向き x, y, 動かしたあとの向き x, y, 太さを戻す強さ]
+  const rowAt = (side, y) => {
+    const { e, s } = side,
+      [xa, x0, xb] = [e[y - SPAN], e[y], e[y + SPAN]];
+    // 輪郭が横向きに近い所は、高さごとの端では向きが分からない
+    if (xa === undefined || x0 === undefined || xb === undefined || Math.abs(xb - xa) > SPAN * 4) return null;
+    const [a, b, o, inner] = [end(side, y - SPAN), end(side, y + SPAN), end(side, y), move(x0 + s * line, y)],
+      [tx, ty] = unit(xb - xa, SPAN * 2),
+      [ux, uy] = unit(b[0] - a[0], b[1] - a[1]),
+      [px, py] = unit(o[0] - a[0], o[1] - a[1]),
+      [qx, qy] = unit(b[0] - o[0], b[1] - o[1]),
+      straight = px * qx + py * qy, // 動かしたあとの輪郭が、ここでどれだけまっすぐか（1なら、まっすぐ）
+      across = (inner[0] - o[0]) * uy - (inner[1] - o[1]) * ux,
+      ratio = across / (s * line * ty), // 線の太さが、もとの何倍になったか
+      // 線が裏返ったり、するどく折れたりした所は、向きが決まらないので直さない
+      thin = (1 - smooth(LINE_KEEP - 0.3, LINE_KEEP, ratio)) * smooth(-0.1, 0.15, ratio) * smooth(0.6, 0.95, straight);
+    return [o[0], o[1], tx, ty, ux, uy, thin];
+  };
+  // 同じ高さの点が多いので、計算した結果を取っておく
+  const row = (side, y) => (side.rows[y] === undefined ? (side.rows[y] = rowAt(side, y)) : side.rows[y]);
+  return (x, y) => {
+    const p = move(x, y);
+    if (y > low) return p;
+    const n = Math.floor(y / STEP) * STEP,
+      r = (y - n) / STEP;
+    let best = null,
+      x0 = 0,
+      depth = line * 2.5;
+    for (const side of sides) {
+      const edge = side.e[n] + (side.e[n + STEP] - side.e[n]) * r,
+        d = (x - edge) * side.s;
+      if (d < depth) [best, x0, depth] = [side, edge, d];
+    }
+    if (!best || !(y > best.from)) return p; // 線の始まりの形は変えない
+    const [a, b] = [row(best, n), row(best, n + STEP)];
+    if (!a || !b || (!a[6] && !b[6])) return p;
+    const [ox, oy, tx, ty, ux, uy, thin] = a.map((v, i) => v + (b[i] - v) * r),
+      // 輪郭からの距離を、もとの絵のまま保った位置
+      out = (x - x0) * ty,
+      on = (x - x0) * tx,
+      kept = [ox + uy * out + ux * on, oy - ux * out + uy * on];
+    return mix(p, kept, thin * (1 - smooth(line, line * 2.5, depth)) * (1 - smooth(low - line * 6, low - line * 2, y)) * smooth(best.from, best.from + line * 3, y));
+  };
+}
 // 足 k の点を動かす関数。描いていない奥の足 (twin) は、手前の足を少しずらして使う
 function moveLeg(k, t, g, d, size, body) {
   const { L, fat, chub, stride, lift } = size,
@@ -155,15 +216,25 @@ function moveLeg(k, t, g, d, size, body) {
     }
     return p;
   };
-  return (x, y) => {
+  const shape = parts.find(p => p.k === (twin ? nearOf(k) : k)),
+    rootY = Math.round(j.cy) - OUTER_LOOK,
+    outer = j.cy && shape && (inner < 0 ? shape.rim.right : shape.rim.left)[rootY],
+    // 手前の足のつけ根で、足の外側の線のさらに外にも体があるか（胸の前に描いた前足など）
+    inBody = !isFar(k) && outer !== undefined && !!mask[rootY * W + Math.round(outer) - inner * OUTER_LOOK];
+  const lower = (x, y) => {
     const p = bend(x, y);
     // 足の内側で、おなかの線につながる高さが体より上へ動いていれば、その分だけ下げる。つけ根と足首に近いほど弱める
-    // （線の端が、おなかの線の上に突き出ないように。外側の輪郭は動かさない）
+    // （線の端が、おなかの線の上に突き出ないように。背景と接する外側の輪郭は動かさない）
     if (j.cy)
       p[1] +=
         Math.max(0, body.move(x, j.cy)[1] - bend(x, j.cy)[1]) *
         (y < j.cy ? smooth(j.h.y, j.cy, y) : 1 - smooth(j.cy, j.f.y, y)) *
-        smooth(-(j.w || 0) / 2, (j.w || 0) / 2, (x - legAxisX(j, y)) * inner);
+        (inBody ? 1 : smooth(-(j.w || 0) / 2, (j.w || 0) / 2, (x - legAxisX(j, y)) * inner));
+    return p;
+  };
+  const keep = shape ? keepLine(lower, shape.rim, j.f.y) : lower;
+  return (x, y) => {
+    const p = keep(x, y);
     return [p[0] + ox, p[1] + oy];
   };
 }

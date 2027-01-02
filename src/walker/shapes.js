@@ -551,6 +551,37 @@ function pathsOf({ m, q }) {
   }
   return paths;
 }
+// 足の左右の輪郭。返すもの: { left, right: 高さごとの端の位置（ない高さは undefined）, leftFrom, rightFrom: 輪郭の線が始まる高さ, line: 線の太さ }
+function legRim({ m, q }) {
+  const dark = mostUsedColor(i => ink[i]),
+    left = [],
+    right = [],
+    lines = [];
+  let leftFrom, rightFrom;
+  for (let y = 0; y < H; y++) {
+    let a = 0,
+      b = W - 1;
+    while (a < W && !m[y * W + a]) a++;
+    if (a === W) continue;
+    while (!m[y * W + b]) b--;
+    [left[y], right[y]] = [a, b + 1];
+    for (const [x, s] of [[a, 1], [b, -1]]) {
+      let n = 0;
+      while (m[y * W + x + s * n] && q[y * W + x + s * n] === dark) n++;
+      if (!n || n > EDGE.maxLine) continue;
+      lines.push(n);
+      if (s > 0) leftFrom ??= y;
+      else rightFrom ??= y;
+    }
+  }
+  // 画素の段をならす
+  const even = e =>
+    e.map((x, y) => {
+      const near = [-2, -1, 0, 1, 2].map(o => e[y + o]).filter(v => Math.abs(v - x) <= 4);
+      return near.reduce((n, v) => n + v, 0) / near.length;
+    });
+  return { left: even(left), right: even(right), leftFrom, rightFrom, line: median(lines) || 0 };
+}
 function buildParts() {
   parts = [];
   const bodyColors = paintBehindThighs();
@@ -572,6 +603,6 @@ function buildParts() {
     }
     if (k !== BODY) overlapJoint(shape, ext);
     if (k !== HEAD) dropScraps(m);
-    parts.push({ k, paths: pathsOf(shape) });
+    parts.push({ k, paths: pathsOf(shape), rim: isLeg(k) ? legRim(shape) : null });
   }
 }
