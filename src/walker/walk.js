@@ -43,7 +43,7 @@ function motionSize() {
     bounce: (cfg.bob / 100) * (1 - chub * 0.45),
   };
 }
-// 体の揺れ。move は点を動かす関数、dy は上下の動き
+// 体の揺れ。move は点を動かす関数、dy は上下の動き、tilt は傾き
 function swayBody(t, g, d, { L, bounce }) {
   const cx = (J[FRONT_NEAR].h.x + J[HIND_NEAR].h.x) / 2,
     cy = (J[FRONT_NEAR].h.y + J[HIND_NEAR].h.y) / 2 - L * 0.3,
@@ -53,7 +53,7 @@ function swayBody(t, g, d, { L, bounce }) {
     const r = rotate(x - cx, y - cy, tilt);
     return [r[0] + cx, r[1] + cy + dy];
   };
-  return { move, dy };
+  return { move, dy, tilt };
 }
 // つけ根 hip と足首 foot の位置から、ひざの位置と、太もも・すねの向きを決める。scale は足を伸び縮みさせる倍率
 function bendLeg(j, hip, foot, firmness, kneeSide) {
@@ -255,7 +255,9 @@ function pose(t) {
     d = dirOf(),
     size = motionSize(),
     body = swayBody(t, g, d, size);
-  const nod = () => d * g.nod * size.bounce * Math.sin(TURN * g.fr * t - 0.9),
+  // 角が長いほど先が大きく振れるので、その分だけ、頭の回転（体の傾きとうなずき）を小さくする
+  const calm = J.head.calm,
+    nod = () => calm * d * g.nod * size.bounce * Math.sin(TURN * g.fr * t - 0.9) - (1 - calm) * body.tilt,
     wag = u => (d * cfg.tailA * Math.PI) / 180 + 0.2 * Math.sin(TURN * t - u * 1.4) * Math.min(1.3, 0.4 + u);
   const fn = k => {
     if (k === BODY) return body.move;
