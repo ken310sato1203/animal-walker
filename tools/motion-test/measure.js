@@ -26,7 +26,7 @@ function colorsOnEdge({ W, H, src, mask }, fills) {
 }
 
 // もとの絵で、足の線がおなかの線より上に描いてある所。コマと同じ並びのまま、パーツを動かさずに置いて調べる。
-// 返すもの: { 足の番号: [{ u: つけ根からの横の位置, h: おなかの線からの高さ }] }。パーツを作り直すまで使い回す
+// 返すもの: { line: おなかの線の太さ, legs: { 足の番号: [{ u: つけ根からの横の位置, h: おなかの線からの高さ }] } }。パーツを作り直すまで使い回す
 const drawnLines = new WeakMap();
 function linesInPicture(walker, groups, partOf) {
   if (!drawnLines.has(walker.parts)) {
@@ -607,7 +607,7 @@ window.measureFrame = (walker, svg, still) => {
       add('線の切れ端', '足の枠線と体の線がずれた', extent(s), spot(s));
 
   /* ---- おなかの線のずれ ---- */
-  if (still && !hasBelly) return {};
+  if (still && !hasBelly) return { line, legs: {} };
   if (hasBelly) {
     const shown = [...bottom].filter(([x, y]) => top[y * W + x] === BODY);
     // 線がない列
@@ -640,12 +640,16 @@ window.measureFrame = (walker, svg, still) => {
         for (let v = Math.max(0, y - margin); v <= Math.min(H - 1, y + margin); v++)
           nearEdge.fill(1, v * W + Math.max(0, x - margin), v * W + Math.min(W, x + margin + 1));
       }
+    // もとの絵での、足の線。コマごとに線の太さを測ると、足に隠れる所しだいで値が変わり、もとの絵と比べられない。
+    // そこで、どのコマでも、もとの絵で測った太さをものさしにする
+    const drawn = still ? null : linesInPicture(walker, groups, k => walker.parts.find(p => p.k === k) || walker.parts.find(p => p.k === k - 1)),
+      unit = still ? line : drawn.line * scale;
     const SWAY = 3; // 足と一緒に、線の端が横へ動いてよい幅（線の太さを1とする）
     const roots = { [HIND_NEAR]: ends[0], [FRONT_NEAR]: ends[1] },
       // 足 k のつけ根からおなかのほうへ進んだ距離と、おなかの線からの高さ。どちらも線の太さを1とする
       place = i => ({
-        u: ((i % W) - roots[top[i]]) * Math.sign(to + from - 2 * roots[top[i]]) / line,
-        h: (bottom.get(i % W) - line - ((i / W) | 0)) / line,
+        u: ((i % W) - roots[top[i]]) * Math.sign(to + from - 2 * roots[top[i]]) / unit,
+        h: (bottom.get(i % W) - unit - ((i / W) | 0)) / unit,
       }),
       sticking = i =>
         bottom.has(i % W) &&
@@ -656,15 +660,14 @@ window.measureFrame = (walker, svg, still) => {
     if (still) {
       const out = {};
       for (let i = 0; i < N; i++) if (sticking(i) && isDrawn(i)) (out[top[i]] ??= []).push(place(i));
-      return out;
+      return { line, legs: out };
     }
     // もとの絵で、近くの同じ高さまで線が描いてあれば、そこまでは突き出しではない
-    const drawn = linesInPicture(walker, groups, k => walker.parts.find(p => p.k === k) || walker.parts.find(p => p.k === k - 1)),
-      tops = {};
+    const tops = {};
     const over = i => {
       const { u, h } = place(i),
         column = (tops[top[i]] ??= new Map());
-      if (!column.has(i % W)) column.set(i % W, Math.max(0, ...(drawn[top[i]] || []).filter(p => Math.abs(p.u - u) <= SWAY).map(p => p.h)));
+      if (!column.has(i % W)) column.set(i % W, Math.max(0, ...(drawn.legs[top[i]] || []).filter(p => Math.abs(p.u - u) <= SWAY).map(p => p.h)));
       return (h - column.get(i % W)) * line;
     };
     for (const s of islands(i => sticking(i) && over(i) > 0)) add('おなかの線のずれ', '足の線がおなかの線の上に出た', Math.max(...s.map(over)), spot(s));
