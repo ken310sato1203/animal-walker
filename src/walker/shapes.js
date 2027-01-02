@@ -194,6 +194,28 @@ function outlineShift(k, ext, s, edge) {
     above = Math.round(x0 + (wider * span) / 2) - edge(top);
   return { shift: y => (y < top ? above : (at.get(y) ?? edge(y)) - edge(y)), line: median(lines) || 0 };
 }
+// 手前の足に隠れて、足の途中の色の境目より下しか見えていない列は、境目より上の色が分からない。
+// 近くの、もっと上まで見えている列の色にそろえる。row は列ごとの色、top は列ごとの見えている上の端、left は左端の列の位置
+function useColorAbove(row, top, k, left) {
+  const before = [...row],
+    // 色 c が、列の上の端からどこまで続いているか
+    bottomOf = c => {
+      let low = 0;
+      for (const [o, y0] of top) {
+        let y = y0;
+        while (before[o] === c && y < H && lab[y * W + left + o] === k && colorAt[y * W + left + o] === c) y++;
+        low = Math.max(low, y);
+      }
+      return low;
+    };
+  for (const [o, y] of top) {
+    const higher = [...top.keys()].filter(a => top.get(a) < y - SHAPE.edgeWobble && before[a] !== before[o]);
+    if (!higher.length) continue;
+    const c = before[higher.reduce((a, b) => (Math.abs(b - o) < Math.abs(a - o) ? b : a))];
+    // 上の色と同じ高さに並んで見えているときは、もとの絵の模様なので、そのまま使う
+    if (y >= bottomOf(c) - SHAPE.edgeWobble) row[o] = c;
+  }
+}
 // 胴体の裏に隠れた太もも：足の断面を、そのままつけ根まで延ばす
 function extendThigh({ k, m, q }, ext) {
   const xr = ext.ax(ext.yr),
@@ -203,17 +225,21 @@ function extendThigh({ k, m, q }, ext) {
     row.push(xr + o >= 0 && xr + o < W && (lab[i] === k || (ink[i] && mask[i])) ? colorAt[i] : -1);
   }
   // 足の途中で色が変わる絵では、断面ではなく、境目のすぐ下の色を使う
-  const dark = mostUsedColor(i => ink[i]);
+  const dark = mostUsedColor(i => ink[i]),
+    top = new Map(); // 地の色が見えている列の、いちばん上の高さ
   for (let o = 0; o < row.length; o++) {
     const x = xr + o - ext.lo;
     if (row[o] < 0 || row[o] === dark) continue;
+    top.set(o, ext.yr);
     for (let y = Math.max(1, ext.cut(x) + 1); y < ext.yr; y++) {
       const i = y * W + x;
       if (lab[i] !== k || outline[i]) continue;
       row[o] = colorAt[i];
+      top.set(o, y);
       break;
     }
   }
+  useColorAbove(row, top, k, xr - ext.lo);
   // 断面の抜けは、となりの色で埋める
   const first = row.findIndex(v => v >= 0),
     last = row.length - 1 - [...row].reverse().findIndex(v => v >= 0);
@@ -341,12 +367,16 @@ function thickenFarLeg({ k, m, q }, ext, { rows, left, right, fill, dark, isOthe
       taper = o != null && y > bottom - (bottom - ext.yr) * 0.45 ? Math.abs(far - o) : 0,
       from = Math.round(near + side * need - side * taper + dx),
       to = Math.round((near + far) / 2 + dx);
+    // つけ根より上は、足先と色がちがうことがあるので、すぐ内側の色で塗る
+    let inner = from;
+    while (inner !== to && !(m[y * W + inner] && q[y * W + inner] !== dark)) inner -= side;
+    const color = visible || inner === to ? fill : q[y * W + inner];
     for (let x = from; side < 0 ? x <= to : x >= to; x -= side) {
       const i = y * W + x;
       if (x < 1 || x > W - 2) continue;
       if (!m[i] || (q[i] === dark && y < bottom - 5)) {
         m[i] = 1;
-        q[i] = fill;
+        q[i] = color;
         added[i] = 1;
       }
     }
